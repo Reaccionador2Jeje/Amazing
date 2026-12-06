@@ -52,6 +52,10 @@ async def account_for(request: Request):
         except httpx.HTTPError:
             raise HTTPException(401, 'invalid_atdev_session')
 
+@app.get('/api/config')
+def public_config():
+    return {'issuer': ACCOUNTS_ISSUER, 'client_id': os.getenv('OIDC_CLIENT_ID', ''), 'redirect_uri': os.getenv('OIDC_REDIRECT_URI', '')}
+
 @app.get('/api/me')
 async def me(request: Request):
     user = await account_for(request)
