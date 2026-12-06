@@ -90,3 +90,17 @@ def test_rank_signals_prioritize_relevant_anchors_and_fresh_pages():
         ("%debian%",)).fetchall()
     assert ranked[0][0] == "https://b.example/"
     assert ranked[0][1] == 1
+
+    
+def test_canonical_url_is_preferred_over_duplicate_variant():
+    db = sqlite3.connect(":memory:")
+    schema = Path(__file__).resolve().parents[1] / "schema.sql"
+    db.executescript(schema.read_text(encoding="utf-8"))
+    db.execute("INSERT INTO search_pages(url,canonical_url,title,content) VALUES(?,?,?,?)",
+               ("https://example.org/copy", "https://example.org/original", "Docs", "debian"))
+    db.execute("INSERT INTO search_pages(url,canonical_url,title,content) VALUES(?,?,?,?)",
+               ("https://example.org/original", "https://example.org/original", "Docs", "debian"))
+    preferred = db.execute("""SELECT url,
+        CASE WHEN canonical_url IS NULL OR canonical_url=url THEN 0 ELSE 1 END AS canonical_preferred
+        FROM search_pages ORDER BY canonical_preferred ASC""").fetchall()
+    assert preferred[0][0] == "https://example.org/original"
