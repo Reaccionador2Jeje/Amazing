@@ -53,6 +53,9 @@ discovery are documented in [docs/SEARXNG.md](docs/SEARXNG.md).
 - `MAX_PAGES`: maximum pages per scheduled batch (12 by default; hard-capped
   at 20).
 - HTML response size and crawl depth are bounded.
+- Per-host batch limits prevent one domain from monopolizing a crawl cycle.
+- Transient failures use exponential retry delays (1–32 minutes); permanent HTTP 4xx responses are not retried.
+- Successfully indexed URLs become eligible for refresh after 30 days, and successful retries reset their failure counter.
 
 ## Cloudinary image hosting
 
