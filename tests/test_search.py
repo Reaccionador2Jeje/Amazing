@@ -55,3 +55,14 @@ def test_result_merge_keeps_local_first_and_deduplicates_urls():
                 {"url": "https://other.org/", "title": "External"}]
     merged = merge_results(local, external)
     assert [item["title"] for item in merged] == ["Local", "External"]
+
+def test_link_graph_schema_tracks_inbound_authority():
+    db = sqlite3.connect(":memory:")
+    schema = Path(__file__).resolve().parents[1] / "schema.sql"
+    db.executescript(schema.read_text(encoding="utf-8"))
+    db.execute("INSERT INTO search_pages(url,title) VALUES(?,?)", ("https://example.org/", "Example"))
+    db.execute("INSERT INTO search_links(source_url,target_url,anchor_text) VALUES(?,?,?)",
+               ("https://source.org/", "https://example.org/", "Example site"))
+    inbound = db.execute("SELECT count(*) FROM search_links WHERE target_url=?",
+                         ("https://example.org/",)).fetchone()[0]
+    assert inbound == 1
