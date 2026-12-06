@@ -6,13 +6,15 @@ with optional SearXNG metasearch results, then feeds discovered URLs into Amazin
 The Search Core normalizes Spanish and English queries, removes common stopwords,
 tries strict all-term matching before a broader fallback, weights title matches
 above descriptions and body text, and deduplicates local and external URLs.
+Amazing Rank adds an internal link graph: pages gain an authority signal from
+unique pages linking to them, while canonical variants are de-prioritized.
 Amazing's own indexed pages always appear before metasearch additions.
 
 ## Architecture
 
 - **Runtime:** Python Workers + FastAPI (ASGI).
 - **Search provider:** SearXNG JSON API (no API key); local D1 results are merged with live metasearch results.
-- **Search database:** Cloudflare D1 with SQLite FTS5; discovered external URLs enter the local crawl queue.
+- **Search database:** Cloudflare D1 with SQLite FTS5 and an internal link graph; discovered external URLs enter the local crawl queue.
 - **Frontend:** Workers Static Assets served by the same Worker.
 - **Crawler:** scheduled Worker Cron Trigger; it respects robots.txt, discovers
   pages and sitemaps, and extracts image metadata from HTML pages.
@@ -56,6 +58,7 @@ discovery are documented in [docs/SEARXNG.md](docs/SEARXNG.md).
 - Per-host batch limits prevent one domain from monopolizing a crawl cycle.
 - Transient failures use exponential retry delays (1–32 minutes); permanent HTTP 4xx responses are not retried.
 - Successfully indexed URLs become eligible for refresh after 30 days, and successful retries reset their failure counter.
+- Link destinations and anchor text are recorded in `search_links` to inform Amazing Rank; this is an early link-authority signal, not full PageRank.
 
 ## Cloudinary image hosting
 
