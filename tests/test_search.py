@@ -37,3 +37,21 @@ def test_image_metadata_fts_and_aggregate_search_terms():
     assert match == [("https://cdn.example.org/cat.jpg",)]
     db.execute("INSERT INTO search_terms(term,search_count) VALUES('cats',5)")
     assert db.execute("SELECT term FROM search_terms WHERE search_count>=5").fetchone() == ("cats",)
+
+
+def test_search_query_normalizes_unicode_and_removes_common_stopwords():
+    from app.search import normalize_terms
+    assert normalize_terms("¿Cómo BUSCAR páginas en Chile?") == ["buscar", "paginas", "chile"]
+
+def test_search_query_builds_safe_and_or_fts_expressions():
+    from app.search import build_fts_query
+    assert build_fts_query(["c", "debian"], "AND") == '"c"* AND "debian"*'
+    assert build_fts_query(["c", "debian"], "OR") == '"c"* OR "debian"*'
+
+def test_result_merge_keeps_local_first_and_deduplicates_urls():
+    from app.search import merge_results
+    local = [{"url": "https://example.org/a", "title": "Local"}]
+    external = [{"url": "https://example.org/a/", "title": "Duplicate"},
+                {"url": "https://other.org/", "title": "External"}]
+    merged = merge_results(local, external)
+    assert [item["title"] for item in merged] == ["Local", "External"]
