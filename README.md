@@ -30,8 +30,8 @@ The crawler defaults to a small page limit and delay. Increase limits only after
 
 ## AtDev Accounts
 
-The API has a userinfo validation helper for bearer access tokens. Full browser sign-in requires registering Amazing as a public OIDC client in AtDev Accounts, registering its exact callback URL, and completing the PKCE callback flow. Do not put client secrets in browser code. The current UI is usable without signing in; sign-in integration is the next milestone.
+The API has a userinfo validation helper for bearer access tokens. The browser now implements Authorization Code + PKCE (S256). Configure `OIDC_CLIENT_ID` and `OIDC_REDIRECT_URI` in the service environment. Register that exact redirect URI on a **public** AtDev Accounts OAuth client with scopes `openid profile email`, and add the deployed Amazing origin to AtDev Accounts `ALLOWED_ORIGINS` so the browser can reach the token endpoint. No client secret belongs in browser code. The API validates bearer tokens through `/oauth/userinfo`.
 
 ## Current milestone
 
-Search UI, API, PostgreSQL schema, health check, and a robots-aware seed crawler are implemented. Production deployment, a durable scheduled crawl queue, deduplication/canonical policy, abuse controls, ranking improvements, and registered OIDC browser login remain to be completed.
+Search UI, API, PostgreSQL schema, health check, and a robots-aware seed crawler are implemented. Production deployment, a durable scheduled crawl queue, deduplication/canonical policy, abuse controls, ranking improvements, and OAuth client registration, production deployment, a durable scheduled crawl queue, canonical/deduplication policy, abuse controls, and ranking improvements remain to be completed.
