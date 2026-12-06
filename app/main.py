@@ -51,6 +51,8 @@ async def search(request: Request, q: str = Query(min_length=1, max_length=200),
     terms = re.findall(r"[\w-]+", q, flags=re.UNICODE)[:12]
     if not terms:
         return {"query": q, "page": page, "results": []}
+    await run(request, """INSERT INTO search_metrics(id,total_searches,last_searched) VALUES(1,1,CURRENT_TIMESTAMP)
+        ON CONFLICT(id) DO UPDATE SET total_searches=total_searches+1,last_searched=CURRENT_TIMESTAMP""")
     ignored = {"the", "and", "for", "with", "from", "that", "this", "what", "como", "para", "con", "una", "uno", "los", "las", "del", "por", "que", "www", "http", "https"}
     for term in set(token.lower() for token in terms if len(token) > 1 and token.lower() not in ignored):
         await run(request, """INSERT INTO search_terms(term,search_count,last_searched)
@@ -70,6 +72,13 @@ async def image_search(request: Request, q: str = Query(min_length=1, max_length
     terms = re.findall(r"[\w-]+", q, flags=re.UNICODE)[:12]
     if not terms:
         return {"query": q, "page": page, "results": []}
+    await run(request, """INSERT INTO search_metrics(id,total_searches,last_searched) VALUES(1,1,CURRENT_TIMESTAMP)
+        ON CONFLICT(id) DO UPDATE SET total_searches=total_searches+1,last_searched=CURRENT_TIMESTAMP""")
+    ignored = {"the", "and", "for", "with", "from", "that", "this", "what", "como", "para", "con", "una", "uno", "los", "las", "del", "por", "que", "www", "http", "https"}
+    for term in set(token.lower() for token in terms if len(token) > 1 and token.lower() not in ignored):
+        await run(request, """INSERT INTO search_terms(term,search_count,last_searched)
+            VALUES(?,1,CURRENT_TIMESTAMP)
+            ON CONFLICT(term) DO UPDATE SET search_count=search_count+1,last_searched=CURRENT_TIMESTAMP""", term[:64])
     fts_query = " OR ".join('"' + term.replace('"', '""') + '"*' for term in terms)
     result = await rows(request, """SELECT i.image_url,i.page_url,i.title,i.alt_text,i.page_title,
         bm25(search_images_fts) AS score
@@ -89,7 +98,7 @@ async def trending(request: Request):
 async def stats(request: Request):
     count = await first(request, "SELECT count(*) AS indexed_pages FROM search_pages")
     images = await first(request, "SELECT count(*) AS indexed_images FROM search_images")
-    searches = await first(request, "SELECT COALESCE(SUM(search_count),0) AS total_searches FROM search_terms")
+    searches = await first(request, "SELECT total_searches FROM search_metrics WHERE id=1")
     queue = await first(request, """SELECT COUNT(*) AS queued_urls,
         SUM(CASE WHEN processed_at IS NULL AND attempts<5 THEN 1 ELSE 0 END) AS pending_urls,
         SUM(CASE WHEN attempts>=5 THEN 1 ELSE 0 END) AS failed_urls FROM crawl_queue""")
