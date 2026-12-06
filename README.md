@@ -7,7 +7,9 @@ Amazing is AtDev's independent web search engine. It builds and searches its own
 - **Runtime:** Python Workers + FastAPI (ASGI).
 - **Database:** dedicated Cloudflare D1 database, with SQLite FTS5 ranking.
 - **Frontend:** Workers Static Assets served by the same Worker.
-- **Crawler:** scheduled Worker Cron Trigger; it respects robots.txt and only follows links on configured seed hosts.
+- **Crawler:** scheduled Worker Cron Trigger; it respects robots.txt, discovers pages and extracts image metadata from HTML pages.
+- **Image search:** image URLs, alt text, titles and source pages are indexed in D1; image binaries remain hosted by their original publishers until an R2 bucket is enabled.
+- **Search analytics:** aggregate term counters only; no account IDs, IP addresses or full search phrases are stored.
 - **Identity:** AtDev Accounts OIDC using Authorization Code + PKCE in the browser.
 
 The dedicated D1 database is `amazing-search-db`. Its schema is in `schema.sql`.
@@ -44,6 +46,13 @@ Allow that exact origin in AtDev Accounts CORS. Scopes requested are `openid pro
 
 Until OAuth client registration is completed, search itself remains available, but sign-in will display a configuration message.
 
+## Index types
+
+- Web results: `/api/search?q=...`
+- Image results: `/api/images?q=...`
+- Aggregate popular terms (minimum five searches): `/api/trending`
+- Index counters: `/api/stats`
+
 ## Current limitations
 
-Amazing now has a Cloudflare Worker entrypoint, a dedicated D1 database, an FTS5 index schema, static asset routing, and an hourly crawler handler. The Worker still needs its first deployment and the public OAuth client registration. Search results will remain empty until the scheduled crawler indexes pages. Ranking, abuse controls, richer language handling, and a larger crawl pipeline remain future work.
+Amazing now has a Cloudflare Worker entrypoint, a dedicated D1 database, an FTS5 index schema, static asset routing, and an hourly crawler handler. Image search currently indexes publisher-hosted image URLs and metadata; it does not copy image files into AtDev storage. Cloudflare R2 must be enabled before Amazing can retain its own image copies. Search analytics store aggregate individual terms only, with a minimum count threshold for public trends.
