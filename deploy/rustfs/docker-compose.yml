@@ -1,0 +1,28 @@
+services:
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: atdev-rustfs
+    restart: unless-stopped
+    command: /data
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?Set RUSTFS_ACCESS_KEY in .env}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?Set RUSTFS_SECRET_KEY in .env}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_OBS_LOGGER_LEVEL: "error"
+      RUSTFS_OBS_LOG_DIRECTORY: "/var/log/rustfs/"
+    volumes:
+      - rustfs-data:/data
+      - rustfs-logs:/var/log/rustfs
+    ports:
+      # Keep both ports private. Put the S3 API behind an HTTPS reverse proxy
+      # before connecting a remote Cloudflare Worker.
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  rustfs-data:
+  rustfs-logs:
