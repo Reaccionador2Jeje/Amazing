@@ -27,7 +27,7 @@ async function loadStats(){
 async function init(){
   loadStats();
   config=await fetch('/api/config').then(r=>r.json());
-  uploadPanel.hidden=!(config.cloudinary_cloud_name&&config.cloudinary_upload_preset);
+  uploadPanel.hidden=!(mode==='images'&&config.cloudinary_cloud_name&&config.cloudinary_upload_preset);
   if(params.has('code'))await finishLogin();
   if(params.has('error')){results.textContent='AtDev sign-in was cancelled or denied.';history.replaceState({},'','/')}
   accountLink.textContent=store.getItem('amazing_access')?'AtDev account':'Sign in';
