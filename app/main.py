@@ -1,83 +1,82 @@
 import os
-from contextlib import asynccontextmanager
-from urllib.parse import urlparse
-
+import re
+from pathlib import Path
 import httpx
-import psycopg
-from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, Response
+from app.d1 import first, rows
 
-DATABASE_URL = os.environ.get('DATABASE_URL', '')
-ACCOUNTS_ISSUER = os.environ.get('ACCOUNTS_ISSUER', 'https://atdev-accounts.cristopheriguaran-7.workers.dev').rstrip('/')
-POOL = None
+DEFAULT_ISSUER = "https://atdev-accounts.cristopheriguaran-7.workers.dev"
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    global POOL
-    if DATABASE_URL:
-        POOL = ConnectionPool(DATABASE_URL, min_size=1, max_size=8, kwargs={'row_factory': dict_row}, open=True)
-        with POOL.connection() as conn:
-            conn.execute(open('schema.sql', encoding='utf-8').read())
-    yield
-    if POOL:
-        POOL.close()
+def setting(request: Request, name: str, default: str = "") -> str:
+    env = request.scope.get("env")
+    value = getattr(env, name, None) if env is not None else None
+    return str(value or os.getenv(name, default))
 
-app = FastAPI(title='Amazing Search API', version='0.1.0', lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=os.getenv('ALLOWED_ORIGINS','*').split(','), allow_credentials=False, allow_methods=['GET'], allow_headers=['Authorization','Content-Type'])
+app = FastAPI(title="Amazing Search API", version="0.2.0")
 
-@app.get('/healthz')
-def healthz():
-    if not POOL:
-        return {'status':'degraded','database':'not_configured'}
-    try:
-        with POOL.connection() as conn:
-            conn.execute('SELECT 1')
-        return {'status':'ok','database':'ok'}
-    except Exception:
-        raise HTTPException(503, 'database_unavailable')
+@app.get("/healthz")
+async def healthz(request: Request):
+    await first(request, "SELECT 1 AS healthy")
+    count = await first(request, "SELECT count(*) AS indexed_pages FROM search_pages")
+    return {"status": "ok", "database": "cloudflare-d1", "indexed_pages": count["indexed_pages"]}
+
+@app.get("/api/config")
+def public_config(request: Request):
+    return {"issuer": setting(request, "ACCOUNTS_ISSUER", DEFAULT_ISSUER).rstrip("/"),
+            "client_id": setting(request, "OIDC_CLIENT_ID"),
+            "redirect_uri": setting(request, "OIDC_REDIRECT_URI")}
 
 async def account_for(request: Request):
-    token = request.headers.get('authorization','')
-    if not token.lower().startswith('bearer '):
-        raise HTTPException(401, 'authentication_required')
+    authorization = request.headers.get("authorization", "")
+    if not authorization.lower().startswith("bearer "):
+        raise HTTPException(401, "authentication_required")
+    issuer = setting(request, "ACCOUNTS_ISSUER", DEFAULT_ISSUER).rstrip("/")
     async with httpx.AsyncClient(timeout=8) as client:
         try:
-            response = await client.get(ACCOUNTS_ISSUER + '/oauth/userinfo', headers={'Authorization':token})
+            response = await client.get(issuer + "/oauth/userinfo", headers={"Authorization": authorization})
             response.raise_for_status()
             return response.json()
         except httpx.HTTPError:
-            raise HTTPException(401, 'invalid_atdev_session')
+            raise HTTPException(401, "invalid_atdev_session")
 
-@app.get('/api/config')
-def public_config():
-    return {'issuer': ACCOUNTS_ISSUER, 'client_id': os.getenv('OIDC_CLIENT_ID', ''), 'redirect_uri': os.getenv('OIDC_REDIRECT_URI', '')}
-
-@app.get('/api/me')
+@app.get("/api/me")
 async def me(request: Request):
     user = await account_for(request)
-    return {'authenticated':True, 'user':{k:user.get(k) for k in ('sub','preferred_username','name','email') if user.get(k)}}
+    return {"authenticated": True, "user": {k: user.get(k) for k in ("sub", "preferred_username", "name", "email") if user.get(k)}}
 
-@app.get('/api/search')
-def search(q: str = Query(min_length=1, max_length=200), page: int = Query(1, ge=1, le=100)):
-    if not POOL:
-        raise HTTPException(503, 'search_index_not_configured')
-    offset = (page - 1) * 10
-    with POOL.connection() as conn:
-        rows = conn.execute("""SELECT url,title,description,ts_rank(search_vector, websearch_to_tsquery('simple', %s)) AS score
-          FROM search_pages WHERE search_vector @@ websearch_to_tsquery('simple', %s)
-          ORDER BY score DESC, fetched_at DESC LIMIT 10 OFFSET %s""", (q,q,offset)).fetchall()
-    return {'query':q,'page':page,'results':rows}
+@app.get("/api/search")
+async def search(request: Request, q: str = Query(min_length=1, max_length=200), page: int = Query(1, ge=1, le=100)):
+    terms = re.findall(r"[\w-]+", q, flags=re.UNICODE)[:12]
+    if not terms:
+        return {"query": q, "page": page, "results": []}
+    fts_query = " OR ".join('"' + term.replace('"', '""') + '"' for term in terms)
+    result = await rows(request, """SELECT p.url,p.title,p.description,bm25(search_pages_fts) AS score
+        FROM search_pages_fts JOIN search_pages p ON p.id=search_pages_fts.rowid
+        WHERE search_pages_fts MATCH ? ORDER BY score ASC,p.fetched_at DESC LIMIT ? OFFSET ?""",
+        fts_query, 10, (page - 1) * 10)
+    return {"query": q, "page": page, "results": result}
 
-@app.get('/api/stats')
-def stats():
-    if not POOL:
-        return {'indexed_pages':0,'status':'database_not_configured'}
-    with POOL.connection() as conn:
-        row=conn.execute('SELECT count(*) AS indexed_pages FROM search_pages').fetchone()
-    return row
+@app.get("/api/stats")
+async def stats(request: Request):
+    count = await first(request, "SELECT count(*) AS indexed_pages FROM search_pages")
+    return {"indexed_pages": count["indexed_pages"], "status": "ok"}
 
-app.mount('/', StaticFiles(directory='web', html=True), name='web')
+@app.get("/{asset_path:path}")
+async def frontend(asset_path: str, request: Request):
+    target = asset_path or "index.html"
+    env = request.scope.get("env")
+    assets = getattr(env, "ASSETS", None) if env is not None else None
+    if assets is not None:
+        upstream = await assets.fetch("https://assets.local/" + target)
+        return Response(content=await upstream.bytes(), status_code=upstream.status,
+                        headers={"content-type": upstream.headers.get("content-type", "application/octet-stream")})
+    candidate = (WEB_DIR / target).resolve()
+    if candidate != WEB_DIR and WEB_DIR not in candidate.parents:
+        raise HTTPException(404, "not_found")
+    if candidate.is_dir():
+        candidate = candidate / "index.html"
+    if not candidate.is_file():
+        raise HTTPException(404, "not_found")
+    return FileResponse(candidate)
