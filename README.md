@@ -13,10 +13,7 @@ search provider.
   pages and sitemaps, and extracts image metadata from HTML pages.
 - **Image search:** image URLs, alt text, titles and source pages are indexed in
   D1. Results currently load images from their original publishers.
-- **Object storage:** Tigris, a hosted S3-compatible object store, is the
-  selected provider. Setup is documented in [docs/TIGRIS.md](docs/TIGRIS.md).
-  RustFS remains optional for self-hosted testing; Amazing does not depend on
-  an always-on home computer or Cloudflare R2.
+- **Image hosting:** Cloudinary unsigned uploads for public AtDev images; no private API key or Worker secret is required. Setup is documented in [docs/CLOUDINARY.md](docs/CLOUDINARY.md).
 - **Search analytics:** aggregate term counters only; no account IDs, IP
   addresses or full search phrases are stored.
 - **Identity:** AtDev Accounts OIDC using Authorization Code + PKCE in the
@@ -51,26 +48,21 @@ runs every five minutes through the Worker Cron Trigger.
   at 20).
 - HTML response size and crawl depth are bounded.
 
-## Tigris object storage
+## Cloudinary image hosting
 
-Tigris is the default hosted object-storage provider. Its currently published
-free tier includes 5 GB of Standard storage, 10,000 Class A requests and
-100,000 Class B requests per month, with no egress fees. Quotas and pricing can
-change; check [official pricing](https://www.tigrisdata.com/pricing/).
+Cloudinary stores and delivers public AtDev images through its CDN. Amazing
+uses an unsigned upload preset, so it needs only two public settings:
+`CLOUDINARY_CLOUD_NAME` and `CLOUDINARY_UPLOAD_PRESET`. No private API key,
+API secret, or Worker secret is required.
 
-See [docs/TIGRIS.md](docs/TIGRIS.md) for bucket creation, credentials, API
-endpoints and upload limits. The storage API requires AtDev Accounts
-authentication. Credentials are Worker secrets and are never exposed to the
-frontend.
-
-RustFS remains available as an optional self-hosted experiment under
-`deploy/rustfs/`; it is not required for production and does not need to run
-on the ThinkPad.
+Unsigned presets are public. Restrict allowed formats and the upload folder,
+disable overwriting, and upload only public images. The browser's 8 MiB limit
+is a convenience check, not a server-enforced quota. See
+[docs/CLOUDINARY.md](docs/CLOUDINARY.md).
 
 D1 continues to hold the search index and image metadata. Amazing does not
 automatically copy third-party image binaries without permission or an
-applicable licence. Tigris stores AtDev-owned uploads or images with permission
-or a suitable licence.
+applicable licence.
 
 ## AtDev Accounts
 
@@ -91,7 +83,5 @@ but sign-in will display a configuration message.
 - Image results: `/api/images?q=...`
 - Aggregate popular terms (minimum five searches): `/api/trending`
 - Index counters: `/api/stats`
-- Tigris connection status: `/api/storage/status`
-- Upload an authorized image (AtDev Accounts bearer token required): `POST /api/storage/upload`
-- Create a temporary private download URL: `/api/storage/download-url?key=...`
+- Cloudinary configuration status: `/api/storage/status`
 - Worker health: `/healthz`
