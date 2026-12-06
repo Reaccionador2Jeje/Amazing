@@ -37,7 +37,8 @@ Cloudflare configuration is in `wrangler.jsonc`. The production Worker URL is:
 `https://amazing.cristopheriguaran-7.workers.dev`
 
 The Worker uses D1 binding `DB` and static-assets binding `ASSETS`. The crawler
-runs every five minutes through the Worker Cron Trigger.
+runs every five minutes through the Worker Cron Trigger. SearXNG setup and URL
+discovery are documented in [docs/SEARXNG.md](docs/SEARXNG.md).
 
 ## Crawler settings
 
