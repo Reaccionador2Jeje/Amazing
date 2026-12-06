@@ -294,6 +294,12 @@ async def crawl_batch(db, seed_urls, max_pages=20):
                     for anchor in soup.find_all("a", href=True)[:MAX_LINKS_PER_PAGE]:
                         target = _safe_url(urljoin(final_url, anchor["href"]))
                         if target:
+                            anchor_text = " ".join(anchor.get_text(" ", strip=True).split())[:500]
+                            if target != final_url:
+                                await _run(db, """INSERT INTO search_links(source_url,target_url,anchor_text)
+                                    VALUES(?,?,?) ON CONFLICT(source_url,target_url) DO UPDATE SET
+                                    anchor_text=excluded.anchor_text,discovered_at=CURRENT_TIMESTAMP""",
+                                    final_url, target, anchor_text)
                             await _queue(db, target, int(item["depth"]) + 1, final_url)
                             discovered += 1
             except Exception as exc:
