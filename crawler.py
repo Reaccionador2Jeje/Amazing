@@ -11,6 +11,8 @@ BOT = "AmazingBot/0.4"
 MAX_DEPTH = 3
 MAX_RESPONSE_BYTES = 2_000_000
 MAX_SITEMAP_URLS = 150
+MAX_LINKS_PER_PAGE = 50
+MAX_PAGES_PER_HOST_PER_BATCH = 3
 
 
 def _plain(value):
@@ -48,6 +50,8 @@ def _safe_url(value):
             return None
         host = parsed.hostname.rstrip(".").lower()
         if host == "localhost" or host.endswith((".localhost", ".local", ".internal", ".test")):
+            return None
+        if host.split(".")[0] in {"account", "accounts", "auth", "login", "signin", "sso", "dashboard", "dash", "checkout", "cart", "payments", "billing"}:
             return None
         try:
             ip = ipaddress.ip_address(host)
@@ -128,14 +132,23 @@ async def crawl_batch(db, seed_urls, max_pages=20):
     for seed in seed_urls:
         await _queue(db, seed, 0)
     limit = max(1, min(int(max_pages), 20))
-    pending = await _rows(
+    candidates = await _rows(
         db,
         """SELECT url,depth,attempts FROM crawl_queue
            WHERE processed_at IS NULL AND attempts<5
              AND (next_attempt_at IS NULL OR next_attempt_at<=CURRENT_TIMESTAMP)
-           ORDER BY depth ASC,queued_at ASC LIMIT ?""",
-        limit,
+           ORDER BY depth ASC,queued_at ASC LIMIT 1000""",
     )
+    pending = []
+    host_counts = {}
+    for candidate in candidates:
+        host = (urlparse(candidate["url"]).hostname or "").lower()
+        if host_counts.get(host, 0) >= MAX_PAGES_PER_HOST_PER_BATCH:
+            continue
+        host_counts[host] = host_counts.get(host, 0) + 1
+        pending.append(candidate)
+        if len(pending) >= limit:
+            break
     robots_cache = {}
     indexed = skipped = retried = discovered = 0
     sitemap_requests = 0
@@ -208,7 +221,7 @@ async def crawl_batch(db, seed_urls, max_pages=20):
                 indexed += 1
 
                 if int(item["depth"]) < MAX_DEPTH:
-                    for anchor in soup.find_all("a", href=True):
+                    for anchor in soup.find_all("a", href=True)[:MAX_LINKS_PER_PAGE]:
                         target = _safe_url(urljoin(final_url, anchor["href"]))
                         if target:
                             await _queue(db, target, int(item["depth"]) + 1, final_url)
