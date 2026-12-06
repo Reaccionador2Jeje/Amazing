@@ -51,6 +51,11 @@ async def search(request: Request, q: str = Query(min_length=1, max_length=200),
     terms = re.findall(r"[\w-]+", q, flags=re.UNICODE)[:12]
     if not terms:
         return {"query": q, "page": page, "results": []}
+    ignored = {"the", "and", "for", "with", "from", "that", "this", "what", "como", "para", "con", "una", "uno", "los", "las", "del", "por", "que", "www", "http", "https"}
+    for term in set(token.lower() for token in terms if len(token) > 1 and token.lower() not in ignored):
+        await run(request, """INSERT INTO search_terms(term,search_count,last_searched)
+            VALUES(?,1,CURRENT_TIMESTAMP)
+            ON CONFLICT(term) DO UPDATE SET search_count=search_count+1,last_searched=CURRENT_TIMESTAMP""", term[:64])
     # Prefix matching makes short queries useful (for example, "a" matches "Amazing").
     fts_query = " OR ".join('"' + term.replace('"', '""') + '"*' for term in terms)
     result = await rows(request, """SELECT p.url,p.title,p.description,bm25(search_pages_fts) AS score
@@ -60,13 +65,36 @@ async def search(request: Request, q: str = Query(min_length=1, max_length=200),
     count = await first(request, "SELECT count(*) AS indexed_pages FROM search_pages")
     return {"query": q, "page": page, "results": result, "indexed_pages": count["indexed_pages"]}
 
+@app.get("/api/images")
+async def image_search(request: Request, q: str = Query(min_length=1, max_length=200), page: int = Query(1, ge=1, le=100)):
+    terms = re.findall(r"[\\w-]+", q, flags=re.UNICODE)[:12]
+    if not terms:
+        return {"query": q, "page": page, "results": []}
+    fts_query = " OR ".join('"' + term.replace('"', '""') + '"*' for term in terms)
+    result = await rows(request, """SELECT i.image_url,i.page_url,i.title,i.alt_text,i.page_title,
+        bm25(search_images_fts) AS score
+        FROM search_images_fts JOIN search_images i ON i.id=search_images_fts.rowid
+        WHERE search_images_fts MATCH ? ORDER BY score ASC,i.fetched_at DESC LIMIT ? OFFSET ?""",
+        fts_query, 24, (page - 1) * 24)
+    return {"query": q, "page": page, "results": result}
+
+@app.get("/api/trending")
+async def trending(request: Request):
+    # Suppress low-volume terms so individual searches are not exposed.
+    terms = await rows(request, """SELECT term,search_count FROM search_terms
+        WHERE search_count>=5 ORDER BY search_count DESC,last_searched DESC LIMIT 10""")
+    return {"trending": terms}
+
 @app.get("/api/stats")
 async def stats(request: Request):
     count = await first(request, "SELECT count(*) AS indexed_pages FROM search_pages")
+    images = await first(request, "SELECT count(*) AS indexed_images FROM search_images")
+    searches = await first(request, "SELECT COALESCE(SUM(search_count),0) AS total_searches FROM search_terms")
     queue = await first(request, """SELECT COUNT(*) AS queued_urls,
         SUM(CASE WHEN processed_at IS NULL AND attempts<5 THEN 1 ELSE 0 END) AS pending_urls,
         SUM(CASE WHEN attempts>=5 THEN 1 ELSE 0 END) AS failed_urls FROM crawl_queue""")
-    return {"indexed_pages": count["indexed_pages"], "queued_urls": queue["queued_urls"],
+    return {"indexed_pages": count["indexed_pages"], "indexed_images": images["indexed_images"],
+            "total_searches": searches["total_searches"], "queued_urls": queue["queued_urls"],
             "pending_urls": queue["pending_urls"] or 0, "failed_urls": queue["failed_urls"] or 0, "status": "ok"}
 
 @app.get("/{asset_path:path}")
