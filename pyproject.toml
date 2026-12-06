@@ -1,0 +1,9 @@
+[project]
+name = "amazing"
+version = "0.2.0"
+description = "AtDev independent web search engine"
+requires-python = ">=3.13"
+dependencies = ["fastapi==0.115.12", "httpx==0.28.1", "beautifulsoup4==4.13.4"]
+
+[dependency-groups]
+dev = ["workers-py", "workers-runtime-sdk", "pytest"]
