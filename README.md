@@ -6,8 +6,9 @@ with optional SearXNG metasearch results, then feeds discovered URLs into Amazin
 The Search Core normalizes Spanish and English queries, removes common stopwords,
 tries strict all-term matching before a broader fallback, weights title matches
 above descriptions and body text, and deduplicates local and external URLs.
-Amazing Rank adds an internal link graph: pages gain an authority signal from
-unique pages linking to them, while canonical variants are de-prioritized.
+Amazing Rank combines title matches, query-relevant anchor text, unique inbound
+links, canonical-duplicate suppression, FTS relevance, and crawl freshness. These
+are incremental ranking signals, not a claim of full PageRank or Google parity.
 Amazing's own indexed pages always appear before metasearch additions.
 
 ## Architecture
