@@ -5,7 +5,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from app.d1 import first, rows, run
-from app.search import build_fts_query, normalize_terms, merge_results
+from app.search import build_fts_query, build_anchor_patterns, normalize_terms, merge_results
 
 DEFAULT_ISSUER = "https://atdev-accounts.cristopheriguaran-7.workers.dev"
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -103,32 +103,29 @@ async def search(request: Request, q: str = Query(min_length=1, max_length=200),
     strict_query = build_fts_query(terms, operator="AND")
     loose_query = build_fts_query(terms, operator="OR")
     phrase = q.strip()[:200]
-    local = await rows(request, """SELECT p.url,p.title,p.description,p.language,
+    anchor_patterns = build_anchor_patterns(terms)
+    anchor_condition = " OR ".join("lower(l.anchor_text) LIKE ? ESCAPE '\\\\'" for _ in anchor_patterns) or "0"
+    rank_select = """SELECT p.url,p.title,p.description,p.language,
         snippet(search_pages_fts,2,'','', ' … ',22) AS snippet,
         bm25(search_pages_fts,10.0,5.0,1.0) AS relevance_score,
         (SELECT COUNT(*) FROM search_links l WHERE l.target_url=p.url) AS authority_links,
+        (SELECT COUNT(DISTINCT l.source_url) FROM search_links l
+          WHERE l.target_url=p.url AND (""" + anchor_condition + """)) AS anchor_relevance,
         (SELECT COUNT(*) FROM search_pages newer
-          WHERE newer.canonical_url=p.canonical_url AND newer.url<>p.url) AS duplicate_variants
+          WHERE newer.canonical_url=p.canonical_url AND newer.url<>p.url) AS duplicate_variants,
+        CAST(julianday('now')-julianday(p.fetched_at) AS INTEGER) AS freshness_days
         FROM search_pages_fts JOIN search_pages p ON p.id=search_pages_fts.rowid
-        WHERE search_pages_fts MATCH ?
-        ORDER BY CASE WHEN instr(lower(p.title),lower(?))>0 THEN 0 ELSE 1 END,
-                 authority_links DESC, duplicate_variants ASC,
-                 relevance_score ASC,p.fetched_at DESC
-        LIMIT ? OFFSET ?""", strict_query, phrase, 10, (page - 1) * 10)
+        WHERE search_pages_fts MATCH ?"""
+    rank_order = """ ORDER BY CASE WHEN instr(lower(p.title),lower(?))>0 THEN 0 ELSE 1 END,
+        anchor_relevance DESC, authority_links DESC, duplicate_variants ASC,
+        relevance_score ASC, freshness_days ASC
+        LIMIT ? OFFSET ?"""
+    local = await rows(request, rank_select + rank_order,
+        *anchor_patterns, strict_query, phrase, 10, (page - 1) * 10)
     match_mode = "all_terms"
     if not local and len(terms) > 1:
-        local = await rows(request, """SELECT p.url,p.title,p.description,p.language,
-            snippet(search_pages_fts,2,'','', ' … ',22) AS snippet,
-            bm25(search_pages_fts,10.0,5.0,1.0) AS relevance_score,
-            (SELECT COUNT(*) FROM search_links l WHERE l.target_url=p.url) AS authority_links,
-            (SELECT COUNT(*) FROM search_pages newer
-              WHERE newer.canonical_url=p.canonical_url AND newer.url<>p.url) AS duplicate_variants
-            FROM search_pages_fts JOIN search_pages p ON p.id=search_pages_fts.rowid
-            WHERE search_pages_fts MATCH ?
-            ORDER BY CASE WHEN instr(lower(p.title),lower(?))>0 THEN 0 ELSE 1 END,
-                         authority_links DESC, duplicate_variants ASC,
-                         relevance_score ASC,p.fetched_at DESC
-            LIMIT ? OFFSET ?""", loose_query, phrase, 10, (page - 1) * 10)
+        local = await rows(request, rank_select + rank_order,
+            *anchor_patterns, loose_query, phrase, 10, (page - 1) * 10)
         match_mode = "any_term"
     external = await searxng_search(request, q, page)
     combined = merge_results(local, external)
