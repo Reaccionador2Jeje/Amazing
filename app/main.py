@@ -1,24 +1,12 @@
-import hashlib
 import os
 import re
-import uuid
 from pathlib import Path
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from app.d1 import first, rows, run
-from app.tigris import authorization_headers, presign_url
 
 DEFAULT_ISSUER = "https://atdev-accounts.cristopheriguaran-7.workers.dev"
-DEFAULT_TIGRIS_ENDPOINT = "https://t3.storage.dev"
-MAX_IMAGE_UPLOAD = 8 * 1024 * 1024
-IMAGE_TYPES = {
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "image/webp": "webp",
-    "image/gif": "gif",
-    "image/avif": "avif",
-}
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 
@@ -27,21 +15,6 @@ def setting(request: Request, name: str, default: str = "") -> str:
     value = getattr(env, name, None) if env is not None else None
     return str(value or os.getenv(name, default))
 
-
-def tigris_config(request: Request) -> tuple[str, str, str, str]:
-    return (
-        setting(request, "TIGRIS_ENDPOINT", DEFAULT_TIGRIS_ENDPOINT).strip().rstrip("/"),
-        setting(request, "TIGRIS_BUCKET").strip(),
-        setting(request, "TIGRIS_ACCESS_KEY").strip(),
-        setting(request, "TIGRIS_SECRET_KEY").strip(),
-    )
-
-
-def user_storage_prefix(user: dict) -> str:
-    subject = str(user.get("sub") or "")
-    if not subject:
-        raise HTTPException(401, "invalid_atdev_session")
-    return "uploads/" + hashlib.sha256(subject.encode("utf-8")).hexdigest()[:24] + "/"
 
 
 app = FastAPI(title="Amazing Search API", version="0.3.0")
@@ -58,7 +31,9 @@ async def healthz(request: Request):
 def public_config(request: Request):
     return {"issuer": setting(request, "ACCOUNTS_ISSUER", DEFAULT_ISSUER).rstrip("/"),
             "client_id": setting(request, "OIDC_CLIENT_ID"),
-            "redirect_uri": setting(request, "OIDC_REDIRECT_URI")}
+            "redirect_uri": setting(request, "OIDC_REDIRECT_URI"),
+            "cloudinary_cloud_name": setting(request, "CLOUDINARY_CLOUD_NAME").strip(),
+            "cloudinary_upload_preset": setting(request, "CLOUDINARY_UPLOAD_PRESET").strip()}
 
 
 async def account_for(request: Request):
@@ -134,84 +109,14 @@ async def trending(request: Request):
 
 @app.get("/api/storage/status")
 async def storage_status(request: Request):
-    endpoint, bucket, access_key, secret_key = tigris_config(request)
-    if not all((bucket, access_key, secret_key)):
-        return {"provider": "tigris", "configured": False, "reachable": False}
-    try:
-        url = presign_url(
-            "HEAD", endpoint=endpoint, bucket=bucket, key="",
-            access_key=access_key, secret_key=secret_key, expires=30,
-        )
-        async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=3.0), follow_redirects=False) as client:
-            response = await client.head(url)
-        return {
-            "provider": "tigris",
-            "configured": True,
-            "reachable": response.status_code == 200,
-            "bucket": bucket,
-            "http_status": response.status_code,
-        }
-    except (httpx.HTTPError, ValueError):
-        return {"provider": "tigris", "configured": True, "reachable": False, "bucket": bucket}
-
-
-@app.post("/api/storage/upload")
-async def storage_upload(request: Request):
-    user = await account_for(request)
-    prefix = user_storage_prefix(user)
-    endpoint, bucket, access_key, secret_key = tigris_config(request)
-    if not all((bucket, access_key, secret_key)):
-        raise HTTPException(503, "tigris_not_configured")
-
-    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    extension = IMAGE_TYPES.get(content_type)
-    if not extension:
-        raise HTTPException(415, "unsupported_image_type")
-    body = await request.body()
-    if not body:
-        raise HTTPException(400, "empty_image")
-    if len(body) > MAX_IMAGE_UPLOAD:
-        raise HTTPException(413, "image_too_large")
-
-    key = prefix + uuid.uuid4().hex + "." + extension
-    url, headers = authorization_headers(
-        "PUT", endpoint=endpoint, bucket=bucket, key=key,
-        access_key=access_key, secret_key=secret_key,
-        body=body, content_type=content_type,
-    )
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(25.0, connect=5.0)) as client:
-            response = await client.put(url, content=body, headers=headers)
-        if response.status_code not in (200, 201, 204):
-            raise HTTPException(502, "tigris_upload_failed")
-    except httpx.HTTPError:
-        raise HTTPException(502, "tigris_unavailable")
-
-    download_url = presign_url(
-        "GET", endpoint=endpoint, bucket=bucket, key=key,
-        access_key=access_key, secret_key=secret_key, expires=900,
-    )
-    return {"stored": True, "provider": "tigris", "key": key,
-            "download_url": download_url, "download_url_expires_in": 900}
-
-
-@app.get("/api/storage/download-url")
-async def storage_download_url(request: Request, key: str = Query(min_length=1, max_length=512)):
-    user = await account_for(request)
-    prefix = user_storage_prefix(user)
-    if not key.startswith(prefix) or ".." in key.split("/"):
-        raise HTTPException(404, "object_not_found")
-    endpoint, bucket, access_key, secret_key = tigris_config(request)
-    if not all((bucket, access_key, secret_key)):
-        raise HTTPException(503, "tigris_not_configured")
-    try:
-        url = presign_url(
-            "GET", endpoint=endpoint, bucket=bucket, key=key,
-            access_key=access_key, secret_key=secret_key, expires=900,
-        )
-    except ValueError:
-        raise HTTPException(400, "invalid_object_key")
-    return {"download_url": url, "expires_in": 900}
+    cloud_name = setting(request, "CLOUDINARY_CLOUD_NAME").strip()
+    upload_preset = setting(request, "CLOUDINARY_UPLOAD_PRESET").strip()
+    return {
+        "provider": "cloudinary",
+        "configured": bool(cloud_name and upload_preset),
+        "upload_mode": "unsigned_public",
+        "private_credentials_required": False,
+    }
 
 
 @app.get("/api/stats")
