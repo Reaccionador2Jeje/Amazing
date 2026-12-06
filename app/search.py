@@ -27,6 +27,10 @@ def build_fts_query(terms: list[str], operator: str = "AND") -> str:
     joiner = " OR " if operator.upper() == "OR" else " AND "
     return joiner.join(chr(34) + term.replace(chr(34), chr(34)*2) + chr(34) + "*" for term in terms)
 
+def build_anchor_patterns(terms: list[str]) -> list[str]:
+    """Build bound LIKE patterns from normalized terms for anchor relevance."""
+    return ["%{}%".format(term.replace("%", "\\%").replace("_", "\\_")) for term in terms[:12] if term]
+
 def _url_key(value: str) -> str:
     try:
         parts = urlsplit(value.strip())
