@@ -18,18 +18,17 @@ async def _run(db, sql, *params):
     if params: stmt = stmt.bind(*params)
     return _plain(await stmt.run())
 
-async def crawl_batch(db, seed_urls, max_pages=12):
+async def crawl_batch(db, seed_urls, max_pages=20):
     seeds = [u.strip() for u in seed_urls if u.strip()]
-    allowed_hosts = {urlparse(u).hostname for u in seeds if urlparse(u).scheme in ("http", "https")}
     for seed in seeds:
         await _run(db, "INSERT OR IGNORE INTO crawl_queue(url,depth) VALUES(?,0)", seed)
     pending = await _rows(db, "SELECT url,depth FROM crawl_queue WHERE processed_at IS NULL ORDER BY queued_at LIMIT ?", max(1,min(int(max_pages),20)))
     robots, indexed, skipped = {}, 0, 0
-    async with httpx.AsyncClient(headers={"User-Agent":"AmazingBot/0.2 (+https://github.com/Reaccionador2Jeje/Amazing)"}, timeout=15, follow_redirects=True) as client:
+    async with httpx.AsyncClient(headers={"User-Agent":"AmazingBot/0.3 (+https://github.com/Reaccionador2Jeje/Amazing)"}, timeout=15, follow_redirects=True) as client:
         for item in pending:
             url = urldefrag(item["url"])[0]
             parsed = urlparse(url)
-            if parsed.scheme not in ("http","https") or parsed.hostname not in allowed_hosts or int(item["depth"]) > 2:
+            if parsed.scheme not in ("http","https") or int(item["depth"]) > 3:
                 await _run(db,"UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP WHERE url=?",item["url"]); skipped += 1; continue
             origin = f"{parsed.scheme}://{parsed.netloc}"
             if origin not in robots:
@@ -45,7 +44,7 @@ async def crawl_batch(db, seed_urls, max_pages=12):
             try:
                 response = await client.get(url); response.raise_for_status()
                 final_url = str(response.url)
-                if urlparse(final_url).hostname not in allowed_hosts or "text/html" not in response.headers.get("content-type","").lower() or len(response.content)>2_000_000:
+                if "text/html" not in response.headers.get("content-type","").lower() or len(response.content)>2_000_000:
                     skipped += 1
                 else:
                     soup=BeautifulSoup(response.text,"html.parser")
@@ -62,11 +61,11 @@ async def crawl_batch(db, seed_urls, max_pages=12):
                       status_code=excluded.status_code,fetched_at=CURRENT_TIMESTAMP""",
                       final_url,canonical_url,title[:1000],description[:3000],body,response.status_code)
                     indexed += 1
-                    if int(item["depth"]) < 2:
+                    if int(item["depth"]) < 3:
                         for anchor in soup.find_all("a",href=True):
                             target=urldefrag(urljoin(final_url,anchor["href"]))[0]
                             parsed_target=urlparse(target)
-                            if parsed_target.scheme in ("http","https") and parsed_target.hostname in allowed_hosts:
+                            if parsed_target.scheme in ("http","https") and parsed_target.hostname:
                                 await _run(db,"INSERT OR IGNORE INTO crawl_queue(url,depth) VALUES(?,?)",target,int(item["depth"])+1)
             except Exception as exc:
                 print(f"AmazingBot skipped {url}: {exc}"); skipped += 1
