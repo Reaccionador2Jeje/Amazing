@@ -42,6 +42,10 @@ def _safe_url(value):
             return None
         if parsed.port not in (None, 80, 443):
             return None
+        path = parsed.path.lower()
+        blocked_extensions = (".iso", ".zip", ".gz", ".tar", ".xz", ".7z", ".rar", ".exe", ".msi", ".deb", ".rpm", ".dmg", ".apk", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".mp3", ".mp4", ".webm", ".mov", ".woff", ".woff2", ".ttf", ".otf", ".css", ".js", ".mjs", ".map")
+        if path.endswith(blocked_extensions):
+            return None
         host = parsed.hostname.rstrip(".").lower()
         if host == "localhost" or host.endswith((".localhost", ".local", ".internal", ".test")):
             return None
