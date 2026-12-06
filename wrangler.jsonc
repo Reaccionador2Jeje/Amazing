@@ -22,7 +22,8 @@
     "ACCOUNTS_ISSUER": "https://atdev-accounts.cristopheriguaran-7.workers.dev",
     "OIDC_CLIENT_ID": "amazing",
     "OIDC_REDIRECT_URI": "https://amazing.cristopheriguaran-7.workers.dev/",
-    "TIGRIS_ENDPOINT": "https://t3.storage.dev",
+    "CLOUDINARY_CLOUD_NAME": "",
+    "CLOUDINARY_UPLOAD_PRESET": "",
     "SEED_URLS": "https://es.wikipedia.org/,https://www.bcn.cl/portal/,https://www.gob.cl/,https://www.uchile.cl/,https://www.debian.org/,https://www.gnu.org/,https://developer.mozilla.org/,https://docs.python.org/3/,https://www.cloudflare.com/,https://www.kernel.org/,https://www.w3.org/,https://www.iana.org/",
     "MAX_PAGES": "12"
   },
