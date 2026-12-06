@@ -51,12 +51,14 @@ async def search(request: Request, q: str = Query(min_length=1, max_length=200),
     terms = re.findall(r"[\w-]+", q, flags=re.UNICODE)[:12]
     if not terms:
         return {"query": q, "page": page, "results": []}
-    fts_query = " OR ".join('"' + term.replace('"', '""') + '"' for term in terms)
+    # Prefix matching makes short queries useful (for example, "a" matches "Amazing").
+    fts_query = " OR ".join('"' + term.replace('"', '""') + '"*' for term in terms)
     result = await rows(request, """SELECT p.url,p.title,p.description,bm25(search_pages_fts) AS score
         FROM search_pages_fts JOIN search_pages p ON p.id=search_pages_fts.rowid
         WHERE search_pages_fts MATCH ? ORDER BY score ASC,p.fetched_at DESC LIMIT ? OFFSET ?""",
         fts_query, 10, (page - 1) * 10)
-    return {"query": q, "page": page, "results": result}
+    count = await first(request, "SELECT count(*) AS indexed_pages FROM search_pages")
+    return {"query": q, "page": page, "results": result, "indexed_pages": count["indexed_pages"]}
 
 @app.get("/api/stats")
 async def stats(request: Request):
