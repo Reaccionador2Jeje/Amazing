@@ -4,7 +4,7 @@ from pathlib import Path
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
-from app.d1 import first, rows
+from app.d1 import first, rows, run
 
 DEFAULT_ISSUER = "https://atdev-accounts.cristopheriguaran-7.workers.dev"
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -67,7 +67,7 @@ async def search(request: Request, q: str = Query(min_length=1, max_length=200),
 
 @app.get("/api/images")
 async def image_search(request: Request, q: str = Query(min_length=1, max_length=200), page: int = Query(1, ge=1, le=100)):
-    terms = re.findall(r"[\\w-]+", q, flags=re.UNICODE)[:12]
+    terms = re.findall(r"[\w-]+", q, flags=re.UNICODE)[:12]
     if not terms:
         return {"query": q, "page": page, "results": []}
     fts_query = " OR ".join('"' + term.replace('"', '""') + '"*' for term in terms)
