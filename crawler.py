@@ -34,7 +34,7 @@ async def _run(db, sql, *params):
     return _plain(await stmt.run())
 
 
-def _safe_url(value):
+def _safe_url(value, allow_images=False):
     value = urldefrag(str(value).strip())[0]
     try:
         parsed = urlparse(value)
@@ -46,7 +46,7 @@ def _safe_url(value):
             return None
         path = parsed.path.lower()
         blocked_extensions = (".iso", ".zip", ".gz", ".tar", ".xz", ".7z", ".rar", ".exe", ".msi", ".deb", ".rpm", ".dmg", ".apk", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".mp3", ".mp4", ".webm", ".mov", ".woff", ".woff2", ".ttf", ".otf", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".css", ".js", ".mjs", ".map")
-        if path.endswith(blocked_extensions):
+        if path.endswith(blocked_extensions if not allow_images else tuple(x for x in blocked_extensions if x not in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico"))):
             return None
         host = parsed.hostname.rstrip(".").lower()
         if host == "localhost" or host.endswith((".localhost", ".local", ".internal", ".test")):
@@ -228,6 +228,35 @@ async def crawl_batch(db, seed_urls, max_pages=20):
                 for node in soup(["script", "style", "noscript", "svg", "template"]):
                     node.decompose()
                 title = soup.title.get_text(" ", strip=True) if soup.title else final_url
+                # Index image metadata without copying publisher-owned binary files into D1.
+                await _run(db, "DELETE FROM search_images WHERE page_url=?", final_url)
+                image_candidates = []
+                for meta_image in soup.find_all("meta"):
+                    key = (meta_image.get("property") or meta_image.get("name") or "").lower()
+                    if key in {"og:image", "og:image:url", "twitter:image", "twitter:image:src"} and meta_image.get("content"):
+                        image_candidates.append((meta_image.get("content"), title, ""))
+                for image_node in soup.find_all("img")[:100]:
+                    image_src = image_node.get("src") or image_node.get("data-src") or image_node.get("data-original")
+                    if not image_src:
+                        srcset = image_node.get("srcset") or image_node.get("data-srcset") or ""
+                        image_src = srcset.split(",")[0].strip().split(" ")[0] if srcset else ""
+                    if image_src:
+                        image_candidates.append((image_src, image_node.get("title") or title, image_node.get("alt") or ""))
+                seen_images = set()
+                for image_value, image_title, image_alt in image_candidates:
+                    image_url = _safe_url(urljoin(final_url, image_value), allow_images=True)
+                    if not image_url or image_url in seen_images:
+                        continue
+                    seen_images.add(image_url)
+                    await _run(
+                        db,
+                        """INSERT INTO search_images(image_url,page_url,title,alt_text,page_title)
+                           VALUES(?,?,?,?,?)
+                           ON CONFLICT(image_url,page_url) DO UPDATE SET
+                           title=excluded.title,alt_text=excluded.alt_text,page_title=excluded.page_title,
+                           fetched_at=CURRENT_TIMESTAMP""",
+                        image_url, final_url, str(image_title)[:1000], str(image_alt)[:2000], title[:1000],
+                    )
                 meta = soup.find("meta", attrs={"name": "description"})
                 description = meta.get("content", "") if meta else ""
                 body = " ".join(soup.get_text(" ", strip=True).split())[:100000]
