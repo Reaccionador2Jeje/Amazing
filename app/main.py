@@ -104,7 +104,7 @@ async def search(request: Request, q: str = Query(min_length=1, max_length=200),
     loose_query = build_fts_query(terms, operator="OR")
     phrase = q.strip()[:200]
     anchor_patterns = build_anchor_patterns(terms)
-    anchor_condition = " OR ".join("lower(l.anchor_text) LIKE ? ESCAPE '\\\\'" for _ in anchor_patterns) or "0"
+    anchor_condition = " OR ".join("lower(l.anchor_text) LIKE ? ESCAPE char(92)" for _ in anchor_patterns) or "0"
     rank_select = """SELECT p.url,p.title,p.description,p.language,
         snippet(search_pages_fts,2,'','', ' … ',22) AS snippet,
         bm25(search_pages_fts,10.0,5.0,1.0) AS relevance_score,
