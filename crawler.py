@@ -39,7 +39,7 @@ async def crawl_batch(db, seed_urls, max_pages=20):
                     robots[origin] = rp
                 except Exception:
                     robots[origin] = None
-            if robots[origin] is None or not robots[origin].can_fetch("AmazingBot/0.2",url):
+            if robots[origin] is None or not robots[origin].can_fetch("AmazingBot/0.3",url):
                 await _run(db,"UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP WHERE url=?",item["url"]); skipped += 1; continue
             try:
                 response = await client.get(url); response.raise_for_status()
