@@ -117,7 +117,7 @@ async def search(request: Request, q: str = Query(min_length=1, max_length=200),
         LIMIT ? OFFSET ?""", strict_query, phrase, 10, (page - 1) * 10)
     match_mode = "all_terms"
     if not local and len(terms) > 1:
-    local = await rows(request, """SELECT p.url,p.title,p.description,p.language,
+        local = await rows(request, """SELECT p.url,p.title,p.description,p.language,
             snippet(search_pages_fts,2,'','', ' … ',22) AS snippet,
             bm25(search_pages_fts,10.0,5.0,1.0) AS relevance_score,
             (SELECT COUNT(*) FROM search_links l WHERE l.target_url=p.url) AS authority_links,
