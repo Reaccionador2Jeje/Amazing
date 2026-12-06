@@ -116,12 +116,12 @@ async def _discover_sitemap(client, db, sitemap_url, depth):
 
 
 async def _retry(db, url, error):
-    await _run(
+    # Exponential backoff: 1, 2, 4, 8, 16, then 32 minutes.\n    await _run(
         db,
         """UPDATE crawl_queue
            SET attempts=attempts+1,
                last_error=?,
-               next_attempt_at=datetime('now','+5 minutes'),
+               next_attempt_at=datetime('now', printf('+%d minutes', min(32, (1 << min(attempts,5))))),
                processed_at=CASE WHEN attempts+1>=5 THEN CURRENT_TIMESTAMP ELSE NULL END
            WHERE url=?""",
         str(error)[:1000], url,
@@ -131,6 +131,9 @@ async def _retry(db, url, error):
 async def crawl_batch(db, seed_urls, max_pages=20):
     for seed in seed_urls:
         await _queue(db, seed, 0)
+    # Refresh successfully crawled pages every 30 days.
+    await _run(db, """UPDATE crawl_queue SET processed_at=NULL,next_attempt_at=NULL,last_error=NULL
+        WHERE processed_at < datetime('now','-30 days') AND attempts<5""")
     limit = max(1, min(int(max_pages), 20))
     candidates = await _rows(
         db,
@@ -184,6 +187,14 @@ async def crawl_batch(db, seed_urls, max_pages=20):
                     continue
 
                 response = await client.get(url)
+                if response.status_code in (408, 425, 429) or response.status_code >= 500:
+                    response.raise_for_status()
+                if 400 <= response.status_code < 500:
+                    await _run(db, "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error=? WHERE url=?",
+                               "http_" + str(response.status_code), item["url"])
+                    skipped += 1
+                    await asyncio.sleep(0.25)
+                    continue
                 response.raise_for_status()
                 final_url = _safe_url(str(response.url))
                 content_type = response.headers.get("content-type", "").lower()
@@ -216,11 +227,12 @@ async def crawl_batch(db, seed_urls, max_pages=20):
                         retried += 1
                     await asyncio.sleep(0.25)
                     continue
-                if "text/html" not in content_type:
-                    await _run(db, "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error='not_html' WHERE url=?", item["url"])
+                if len(response.content) > MAX_RESPONSE_BYTES:
+                    await _run(db, "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error='response_too_large' WHERE url=?", item["url"])
                     skipped += 1
                     continue
-                    await _run(db, "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error='response_too_large' WHERE url=?", item["url"])
+                if "text/html" not in content_type:
+                    await _run(db, "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error='not_html' WHERE url=?", item["url"])
                     skipped += 1
                     continue
 
@@ -273,7 +285,7 @@ async def crawl_batch(db, seed_urls, max_pages=20):
                 )
                 await _run(
                     db,
-                    "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error=NULL,next_attempt_at=NULL WHERE url=?",
+                    "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error=NULL,next_attempt_at=NULL,attempts=0 WHERE url=?",
                     item["url"],
                 )
                 indexed += 1
