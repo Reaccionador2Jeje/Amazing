@@ -1,7 +1,12 @@
 # Amazing — by AtDev
 
 Amazing is AtDev's independent web search engine. It combines its own D1 index
-with SearXNG metasearch results, then feeds discovered URLs into Amazing's crawler.
+with optional SearXNG metasearch results, then feeds discovered URLs into Amazing's crawler.
+
+The Search Core normalizes Spanish and English queries, removes common stopwords,
+tries strict all-term matching before a broader fallback, weights title matches
+above descriptions and body text, and deduplicates local and external URLs.
+Amazing's own indexed pages always appear before metasearch additions.
 
 ## Architecture
 
