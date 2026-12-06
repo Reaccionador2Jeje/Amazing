@@ -63,7 +63,11 @@ async def search(request: Request, q: str = Query(min_length=1, max_length=200),
 @app.get("/api/stats")
 async def stats(request: Request):
     count = await first(request, "SELECT count(*) AS indexed_pages FROM search_pages")
-    return {"indexed_pages": count["indexed_pages"], "status": "ok"}
+    queue = await first(request, """SELECT COUNT(*) AS queued_urls,
+        SUM(CASE WHEN processed_at IS NULL AND attempts<5 THEN 1 ELSE 0 END) AS pending_urls,
+        SUM(CASE WHEN attempts>=5 THEN 1 ELSE 0 END) AS failed_urls FROM crawl_queue""")
+    return {"indexed_pages": count["indexed_pages"], "queued_urls": queue["queued_urls"],
+            "pending_urls": queue["pending_urls"] or 0, "failed_urls": queue["failed_urls"] or 0, "status": "ok"}
 
 @app.get("/{asset_path:path}")
 async def frontend(asset_path: str, request: Request):
