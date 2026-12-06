@@ -13,10 +13,10 @@ search provider.
   pages and sitemaps, and extracts image metadata from HTML pages.
 - **Image search:** image URLs, alt text, titles and source pages are indexed in
   D1. Results currently load images from their original publishers.
-- **Object storage:** RustFS, self-hosted and S3-compatible, is the selected
-  AtDev storage backend. Deployment files are in `deploy/rustfs/`; setup and
-  Worker configuration are in [docs/RUSTFS.md](docs/RUSTFS.md). No Cloudflare R2
-  account or bucket is required.
+- **Object storage:** Tigris, a hosted S3-compatible object store, is the
+  selected provider. Setup is documented in [docs/TIGRIS.md](docs/TIGRIS.md).
+  RustFS remains optional for self-hosted testing; Amazing does not depend on
+  an always-on home computer or Cloudflare R2.
 - **Search analytics:** aggregate term counters only; no account IDs, IP
   addresses or full search phrases are stored.
 - **Identity:** AtDev Accounts OIDC using Authorization Code + PKCE in the
@@ -51,21 +51,26 @@ runs every five minutes through the Worker Cron Trigger.
   at 20).
 - HTML response size and crawl depth are bounded.
 
-## RustFS object storage
+## Tigris object storage
 
-RustFS is the chosen self-hosted object-storage service; it is not a free
-hosted-storage provider. It needs a separate machine or hosting environment
-with persistent disk, network access, backups and maintenance.
+Tigris is the default hosted object-storage provider. Its currently published
+free tier includes 5 GB of Standard storage, 10,000 Class A requests and
+100,000 Class B requests per month, with no egress fees. Quotas and pricing can
+change; check [official pricing](https://www.tigrisdata.com/pricing/).
 
-See [docs/RUSTFS.md](docs/RUSTFS.md) for Docker Compose deployment, secure
-credentials, HTTPS endpoint setup, and Cloudflare Worker variables. The
-`/api/storage/status` endpoint checks whether the configured RustFS health
-endpoint is reachable without exposing credentials.
+See [docs/TIGRIS.md](docs/TIGRIS.md) for bucket creation, credentials, API
+endpoints and upload limits. The storage API requires AtDev Accounts
+authentication. Credentials are Worker secrets and are never exposed to the
+frontend.
+
+RustFS remains available as an optional self-hosted experiment under
+`deploy/rustfs/`; it is not required for production and does not need to run
+on the ThinkPad.
 
 D1 continues to hold the search index and image metadata. Amazing does not
 automatically copy third-party image binaries without permission or an
-applicable licence. The RustFS integration is configured separately from the
-metadata crawler.
+applicable licence. Tigris stores AtDev-owned uploads or images with permission
+or a suitable licence.
 
 ## AtDev Accounts
 
@@ -86,5 +91,7 @@ but sign-in will display a configuration message.
 - Image results: `/api/images?q=...`
 - Aggregate popular terms (minimum five searches): `/api/trending`
 - Index counters: `/api/stats`
-- RustFS connection status: `/api/storage/status`
+- Tigris connection status: `/api/storage/status`
+- Upload an authorized image (AtDev Accounts bearer token required): `POST /api/storage/upload`
+- Create a temporary private download URL: `/api/storage/download-url?key=...`
 - Worker health: `/healthz`
