@@ -1,75 +1,229 @@
 import asyncio
+import ipaddress
 from urllib.parse import urldefrag, urljoin, urlparse
 from urllib.robotparser import RobotFileParser
+import xml.etree.ElementTree as ET
+
 import httpx
 from bs4 import BeautifulSoup
+
+BOT = "AmazingBot/0.4"
+MAX_DEPTH = 3
+MAX_RESPONSE_BYTES = 2_000_000
+MAX_SITEMAP_URLS = 150
+
 
 def _plain(value):
     return value.to_py() if hasattr(value, "to_py") else value
 
+
 async def _rows(db, sql, *params):
     stmt = db.prepare(sql)
-    if params: stmt = stmt.bind(*params)
+    if params:
+        stmt = stmt.bind(*params)
     result = _plain(await stmt.all())
     return [_plain(row) for row in result.get("results", [])]
 
+
 async def _run(db, sql, *params):
     stmt = db.prepare(sql)
-    if params: stmt = stmt.bind(*params)
+    if params:
+        stmt = stmt.bind(*params)
     return _plain(await stmt.run())
 
+
+def _safe_url(value):
+    value = urldefrag(str(value).strip())[0]
+    try:
+        parsed = urlparse(value)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return None
+        if parsed.username or parsed.password:
+            return None
+        if parsed.port not in (None, 80, 443):
+            return None
+        host = parsed.hostname.rstrip(".").lower()
+        if host == "localhost" or host.endswith((".localhost", ".local", ".internal", ".test")):
+            return None
+        try:
+            ip = ipaddress.ip_address(host)
+            if not ip.is_global:
+                return None
+            # Avoid raw IP hosts; crawl named public web origins only.
+            return None
+        except ValueError:
+            pass
+        return value
+    except (ValueError, TypeError):
+        return None
+
+
+async def _queue(db, url, depth, parent=None):
+    safe = _safe_url(url)
+    if safe:
+        await _run(
+            db,
+            "INSERT OR IGNORE INTO crawl_queue(url,depth,discovered_from) VALUES(?,?,?)",
+            safe, int(depth), parent,
+        )
+
+
+async def _robots(client, origin):
+    response = await client.get(origin + "/robots.txt")
+    if response.status_code in (401, 403):
+        return None, []
+    if response.status_code >= 500:
+        raise httpx.HTTPStatusError("robots.txt temporarily unavailable", request=response.request, response=response)
+    lines = response.text.splitlines() if response.status_code == 200 else []
+    parser = RobotFileParser()
+    parser.set_url(origin + "/robots.txt")
+    parser.parse(lines)
+    sitemaps = []
+    for line in lines:
+        if line.lower().startswith("sitemap:"):
+            sitemap = _safe_url(line.split(":", 1)[1].strip())
+            if sitemap:
+                sitemaps.append(sitemap)
+    return parser, sitemaps
+
+
+async def _discover_sitemap(client, db, sitemap_url, depth):
+    try:
+        response = await client.get(sitemap_url)
+        response.raise_for_status()
+        if len(response.content) > MAX_RESPONSE_BYTES:
+            return 0
+        root = ET.fromstring(response.content)
+        count = 0
+        for node in root.iter():
+            if node.tag.rsplit("}", 1)[-1] == "loc" and node.text:
+                await _queue(db, node.text, depth, sitemap_url)
+                count += 1
+                if count >= MAX_SITEMAP_URLS:
+                    break
+        return count
+    except Exception as exc:
+        print(f"AmazingBot sitemap skipped {sitemap_url}: {exc}")
+        return 0
+
+
+async def _retry(db, url, error):
+    await _run(
+        db,
+        """UPDATE crawl_queue
+           SET attempts=attempts+1,
+               last_error=?,
+               next_attempt_at=datetime('now','+5 minutes'),
+               processed_at=CASE WHEN attempts+1>=5 THEN CURRENT_TIMESTAMP ELSE NULL END
+           WHERE url=?""",
+        str(error)[:1000], url,
+    )
+
+
 async def crawl_batch(db, seed_urls, max_pages=20):
-    seeds = [u.strip() for u in seed_urls if u.strip()]
-    for seed in seeds:
-        await _run(db, "INSERT OR IGNORE INTO crawl_queue(url,depth) VALUES(?,0)", seed)
-    pending = await _rows(db, "SELECT url,depth FROM crawl_queue WHERE processed_at IS NULL ORDER BY queued_at LIMIT ?", max(1,min(int(max_pages),20)))
-    robots, indexed, skipped = {}, 0, 0
-    async with httpx.AsyncClient(headers={"User-Agent":"AmazingBot/0.3 (+https://github.com/Reaccionador2Jeje/Amazing)"}, timeout=15, follow_redirects=True) as client:
+    for seed in seed_urls:
+        await _queue(db, seed, 0)
+    limit = max(1, min(int(max_pages), 20))
+    pending = await _rows(
+        db,
+        """SELECT url,depth,attempts FROM crawl_queue
+           WHERE processed_at IS NULL AND attempts<5
+             AND (next_attempt_at IS NULL OR next_attempt_at<=CURRENT_TIMESTAMP)
+           ORDER BY depth ASC,queued_at ASC LIMIT ?""",
+        limit,
+    )
+    robots_cache = {}
+    indexed = skipped = retried = discovered = 0
+
+    async with httpx.AsyncClient(
+        headers={"User-Agent": BOT, "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.1"},
+        timeout=httpx.Timeout(15.0, connect=8.0),
+        follow_redirects=True,
+        max_redirects=5,
+    ) as client:
         for item in pending:
-            url = urldefrag(item["url"])[0]
+            url = _safe_url(item["url"])
+            if not url or int(item["depth"]) > MAX_DEPTH:
+                await _run(db, "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error='blocked_url_or_depth' WHERE url=?", item["url"])
+                skipped += 1
+                continue
+
             parsed = urlparse(url)
-            if parsed.scheme not in ("http","https") or int(item["depth"]) > 3:
-                await _run(db,"UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP WHERE url=?",item["url"]); skipped += 1; continue
             origin = f"{parsed.scheme}://{parsed.netloc}"
-            if origin not in robots:
-                try:
-                    rr = await client.get(origin + "/robots.txt")
-                    rp = RobotFileParser(); rp.set_url(origin + "/robots.txt")
-                    rp.parse(rr.text.splitlines() if rr.status_code == 200 else [])
-                    robots[origin] = rp
-                except Exception:
-                    robots[origin] = None
-            if robots[origin] is None or not robots[origin].can_fetch("AmazingBot/0.3",url):
-                await _run(db,"UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP WHERE url=?",item["url"]); skipped += 1; continue
             try:
-                response = await client.get(url); response.raise_for_status()
-                final_url = str(response.url)
-                if "text/html" not in response.headers.get("content-type","").lower() or len(response.content)>2_000_000:
+                if origin not in robots_cache:
+                    robots_cache[origin] = await _robots(client, origin)
+                    parser, sitemaps = robots_cache[origin]
+                    for sitemap in sitemaps[:2]:
+                        discovered += await _discover_sitemap(client, db, sitemap, int(item["depth"]) + 1)
+                parser, _ = robots_cache[origin]
+                if parser is None or not parser.can_fetch(BOT, url):
+                    await _run(db, "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error='blocked_by_robots' WHERE url=?", item["url"])
                     skipped += 1
-                else:
-                    soup=BeautifulSoup(response.text,"html.parser")
-                    for node in soup(["script","style","noscript","svg"]): node.decompose()
-                    title=soup.title.get_text(" ",strip=True) if soup.title else final_url
-                    meta=soup.find("meta",attrs={"name":"description"})
-                    description=meta.get("content","") if meta else ""
-                    body=" ".join(soup.get_text(" ",strip=True).split())[:100000]
-                    canonical=soup.find("link",rel="canonical")
-                    canonical_url=urljoin(final_url,canonical.get("href")) if canonical and canonical.get("href") else final_url
-                    await _run(db, """INSERT INTO search_pages(url,canonical_url,title,description,content,status_code)
-                      VALUES(?,?,?,?,?,?) ON CONFLICT(url) DO UPDATE SET canonical_url=excluded.canonical_url,
-                      title=excluded.title,description=excluded.description,content=excluded.content,
-                      status_code=excluded.status_code,fetched_at=CURRENT_TIMESTAMP""",
-                      final_url,canonical_url,title[:1000],description[:3000],body,response.status_code)
-                    indexed += 1
-                    if int(item["depth"]) < 3:
-                        for anchor in soup.find_all("a",href=True):
-                            target=urldefrag(urljoin(final_url,anchor["href"]))[0]
-                            parsed_target=urlparse(target)
-                            if parsed_target.scheme in ("http","https") and parsed_target.hostname:
-                                await _run(db,"INSERT OR IGNORE INTO crawl_queue(url,depth) VALUES(?,?)",target,int(item["depth"])+1)
+                    continue
+
+                response = await client.get(url)
+                response.raise_for_status()
+                final_url = _safe_url(str(response.url))
+                if not final_url or "text/html" not in response.headers.get("content-type", "").lower():
+                    await _run(db, "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error='not_html_or_unsafe_redirect' WHERE url=?", item["url"])
+                    skipped += 1
+                    continue
+                if len(response.content) > MAX_RESPONSE_BYTES:
+                    await _run(db, "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error='response_too_large' WHERE url=?", item["url"])
+                    skipped += 1
+                    continue
+
+                soup = BeautifulSoup(response.text, "html.parser")
+                for node in soup(["script", "style", "noscript", "svg", "template"]):
+                    node.decompose()
+                title = soup.title.get_text(" ", strip=True) if soup.title else final_url
+                meta = soup.find("meta", attrs={"name": "description"})
+                description = meta.get("content", "") if meta else ""
+                body = " ".join(soup.get_text(" ", strip=True).split())[:100000]
+                canonical = soup.find("link", rel="canonical")
+                canonical_url = _safe_url(urljoin(final_url, canonical.get("href"))) if canonical and canonical.get("href") else final_url
+                await _run(
+                    db,
+                    """INSERT INTO search_pages(url,canonical_url,title,description,content,status_code)
+                       VALUES(?,?,?,?,?,?)
+                       ON CONFLICT(url) DO UPDATE SET canonical_url=excluded.canonical_url,
+                       title=excluded.title,description=excluded.description,content=excluded.content,
+                       status_code=excluded.status_code,fetched_at=CURRENT_TIMESTAMP""",
+                    final_url, canonical_url or final_url, title[:1000], description[:3000], body, response.status_code,
+                )
+                await _run(
+                    db,
+                    "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error=NULL,next_attempt_at=NULL WHERE url=?",
+                    item["url"],
+                )
+                indexed += 1
+
+                if int(item["depth"]) < MAX_DEPTH:
+                    for anchor in soup.find_all("a", href=True):
+                        target = _safe_url(urljoin(final_url, anchor["href"]))
+                        if target:
+                            await _queue(db, target, int(item["depth"]) + 1, final_url)
+                            discovered += 1
             except Exception as exc:
-                print(f"AmazingBot skipped {url}: {exc}"); skipped += 1
-            finally:
-                await _run(db,"UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP WHERE url=?",item["url"])
-            await asyncio.sleep(1)
-    return {"indexed":indexed,"skipped":skipped,"processed":len(pending)}
+                await _retry(db, item["url"], exc)
+                retried += 1
+                print(f"AmazingBot retry {url}: {exc}")
+
+            await asyncio.sleep(0.25)
+
+    totals = await _rows(
+        db,
+        """SELECT COUNT(*) AS queued,
+                  SUM(CASE WHEN processed_at IS NULL AND attempts<5 THEN 1 ELSE 0 END) AS pending,
+                  SUM(CASE WHEN attempts>0 THEN 1 ELSE 0 END) AS retried
+           FROM crawl_queue""",
+    )
+    return {
+        "indexed": indexed,
+        "skipped": skipped,
+        "retried_this_batch": retried,
+        "discovered": discovered,
+        "processed": len(pending),
+        "queue": totals[0] if totals else {},
+    }
