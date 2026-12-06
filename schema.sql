@@ -18,5 +18,7 @@ CREATE TRIGGER IF NOT EXISTS search_pages_au AFTER UPDATE ON search_pages BEGIN
 END;
 CREATE TABLE IF NOT EXISTS crawl_queue (
  url TEXT PRIMARY KEY, depth INTEGER NOT NULL DEFAULT 0,
- queued_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, processed_at TEXT
+ queued_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, processed_at TEXT,
+ attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT, last_error TEXT, discovered_from TEXT
 );
+CREATE INDEX IF NOT EXISTS crawl_queue_pending_idx ON crawl_queue(processed_at,next_attempt_at,queued_at);
