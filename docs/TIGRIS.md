@@ -1,8 +1,8 @@
 # Amazing + Tigris
 
-Amazing uses Tigris as its hosted S3-compatible object storage provider. This
-means the ThinkPad does not need to stay powered on. The search index and image
-metadata remain in Cloudflare D1; Tigris stores image files uploaded to Amazing.
+Amazing uses Tigris as its hosted S3-compatible object storage provider. The
+ThinkPad does not need to stay powered on. The search index and image metadata
+remain in Cloudflare D1; Tigris stores image files uploaded to Amazing.
 
 ## Free allowance
 
@@ -20,12 +20,12 @@ free allowance. Review the [official pricing page](https://www.tigrisdata.com/pr
 before using the service; prices and quotas can change. Tigris currently says
 a payment card is not required to start on its free tier.
 
-Because the account owner must accept the provider's terms, an adult should
-create and manage the Tigris account and review its billing settings.
+An adult should create and manage the provider account and review its terms
+and billing settings.
 
 ## 1. Create the bucket and access key
 
-1. Open [Tigris](https://www.tigrisdata.com/) and sign in with adult assistance.
+1. Open [Tigris](https://www.tigrisdata.com/) with adult assistance.
 2. Create a bucket named `amazing-assets` (or another globally unique name).
 3. Create an S3 access key restricted to this bucket.
 4. Keep the access key and secret key private. Never commit them to GitHub or
@@ -36,22 +36,21 @@ The S3 endpoint is `https://t3.storage.dev` and the signing region is
 
 ## 2. Configure the Cloudflare Worker
 
-Set the bucket and endpoint as Worker variables:
+The public endpoint is already configured in `wrangler.jsonc`. Set the
+bucket and credentials as Worker secrets:
 
 ```sh
+npx wrangler secret put TIGRIS_BUCKET
 npx wrangler secret put TIGRIS_ACCESS_KEY
 npx wrangler secret put TIGRIS_SECRET_KEY
-npx wrangler secret put TIGRIS_BUCKET
-npx wrangler secret put TIGRIS_ENDPOINT
 ```
 
-For the default endpoint, enter `https://t3.storage.dev` as the value for
-`TIGRIS_ENDPOINT`. Enter the bucket name for `TIGRIS_BUCKET`. All four values
-are stored as Worker secrets so credentials and bucket configuration are not
-embedded in the public repository.
+Enter the bucket name, access key ID and secret access key when prompted.
+Never put the access key or secret key in `wrangler.jsonc`, GitHub source,
+or browser code.
 
-The endpoint and bucket can alternatively be configured as non-secret Worker
-variables; credentials must always remain secrets.
+For local development, copy the names into an untracked `.dev.vars` file.
+Do not commit `.dev.vars`.
 
 ## 3. Amazing storage API
 
