@@ -94,6 +94,25 @@ async def trending(request: Request):
         WHERE search_count>=5 ORDER BY search_count DESC,last_searched DESC LIMIT 10""")
     return {"trending": terms}
 
+@app.get("/api/storage/status")
+async def storage_status(request: Request):
+    # Only report connection state; never expose endpoint credentials or secret values.
+    endpoint = setting(request, "RUSTFS_ENDPOINT").strip().rstrip("/")
+    bucket = setting(request, "RUSTFS_BUCKET").strip()
+    if not endpoint or not bucket:
+        return {"provider": "rustfs", "configured": False, "reachable": False}
+    from urllib.parse import urlparse
+    parsed = urlparse(endpoint)
+    if parsed.scheme not in ("https", "http") or not parsed.netloc or parsed.username or parsed.password:
+        return {"provider": "rustfs", "configured": False, "reachable": False, "error": "invalid_endpoint"}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(4.0, connect=2.0), follow_redirects=False) as client:
+            response = await client.get(endpoint + "/health")
+        return {"provider": "rustfs", "configured": True, "reachable": response.is_success,
+                "bucket": bucket, "http_status": response.status_code}
+    except httpx.HTTPError:
+        return {"provider": "rustfs", "configured": True, "reachable": False, "bucket": bucket}
+
 @app.get("/api/stats")
 async def stats(request: Request):
     count = await first(request, "SELECT count(*) AS indexed_pages FROM search_pages")
