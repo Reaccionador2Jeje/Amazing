@@ -28,3 +28,9 @@ def test_rejects_local_and_private_targets():
 def test_rejects_unusual_ports_and_invalid_urls():
     assert _safe_url("https://example.org:8443/") is None
     assert _safe_url("not a URL") is None
+
+
+def test_image_urls_allow_image_extensions_but_reject_private_hosts():
+    assert _safe_url("https://cdn.example.org/photo.jpg", allow_images=True) == "https://cdn.example.org/photo.jpg"
+    assert _safe_url("http://127.0.0.1/private.jpg", allow_images=True) is None
+    assert _safe_url("https://cdn.example.org/archive.zip", allow_images=True) is None
