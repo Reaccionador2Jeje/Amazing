@@ -56,11 +56,41 @@ async def me(request: Request):
     return {"authenticated": True, "user": {k: user.get(k) for k in ("sub", "preferred_username", "name", "email") if user.get(k)}}
 
 
+async def searxng_search(request: Request, q: str, page: int = 1):
+    base = setting(request, "SEARXNG_URL", "https://search.utilibre.org").strip().rstrip("/")
+    if not base:
+        return []
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(6.0), follow_redirects=True,
+                                     headers={"Accept": "application/json", "User-Agent": "AmazingSearch/0.4 (+https://github.com/Reaccionador2Jeje/Amazing)"}) as client:
+            response = await client.get(base + "/search", params={
+                "q": q, "format": "json", "pageno": page, "language": "auto", "safesearch": 1
+            })
+            response.raise_for_status()
+            payload = response.json()
+        results = []
+        for item in payload.get("results", [])[:10]:
+            url = str(item.get("url") or "").strip()
+            if not url.startswith(("https://", "http://")):
+                continue
+            results.append({
+                "url": url,
+                "title": str(item.get("title") or url)[:300],
+                "description": str(item.get("content") or item.get("description") or "")[:1000],
+                "source": "searxng",
+            })
+            await run(request, """INSERT OR IGNORE INTO crawl_queue(url,depth,discovered_from)
+                VALUES(?,0,'searxng')""", url)
+        return results
+    except (httpx.HTTPError, ValueError, TypeError):
+        return []
+
+
 @app.get("/api/search")
 async def search(request: Request, q: str = Query(min_length=1, max_length=200), page: int = Query(1, ge=1, le=100)):
     terms = re.findall(r"[\w-]+", q, flags=re.UNICODE)[:12]
     if not terms:
-        return {"query": q, "page": page, "results": []}
+        return {"query": q, "page": page, "results": [], "provider": "searxng"}
     await run(request, """INSERT INTO search_metrics(id,total_searches,last_searched) VALUES(1,1,CURRENT_TIMESTAMP)
         ON CONFLICT(id) DO UPDATE SET total_searches=total_searches+1,last_searched=CURRENT_TIMESTAMP""")
     ignored = {"the", "and", "for", "with", "from", "that", "this", "what", "como", "para", "con", "una", "uno", "los", "las", "del", "por", "que", "www", "http", "https"}
@@ -68,14 +98,17 @@ async def search(request: Request, q: str = Query(min_length=1, max_length=200),
         await run(request, """INSERT INTO search_terms(term,search_count,last_searched)
             VALUES(?,1,CURRENT_TIMESTAMP)
             ON CONFLICT(term) DO UPDATE SET search_count=search_count+1,last_searched=CURRENT_TIMESTAMP""", term[:64])
-    # Prefix matching makes short queries useful (for example, "a" matches "Amazing").
     fts_query = " OR ".join('"' + term.replace('"', '""') + '"*' for term in terms)
-    result = await rows(request, """SELECT p.url,p.title,p.description,bm25(search_pages_fts) AS score
+    local = await rows(request, """SELECT p.url,p.title,p.description,bm25(search_pages_fts) AS score
         FROM search_pages_fts JOIN search_pages p ON p.id=search_pages_fts.rowid
         WHERE search_pages_fts MATCH ? ORDER BY score ASC,p.fetched_at DESC LIMIT ? OFFSET ?""",
         fts_query, 10, (page - 1) * 10)
+    external = await searxng_search(request, q, page)
+    seen = {item["url"] for item in local}
+    combined = local + [item for item in external if item["url"] not in seen]
     count = await first(request, "SELECT count(*) AS indexed_pages FROM search_pages")
-    return {"query": q, "page": page, "results": result, "indexed_pages": count["indexed_pages"]}
+    return {"query": q, "page": page, "results": combined[:10], "indexed_pages": count["indexed_pages"],
+            "provider": "searxng", "external_results": len(external)}
 
 
 @app.get("/api/images")
