@@ -116,7 +116,8 @@ async def _discover_sitemap(client, db, sitemap_url, depth):
 
 
 async def _retry(db, url, error):
-    # Exponential backoff: 1, 2, 4, 8, 16, then 32 minutes.\n    await _run(
+    # Exponential backoff: 1, 2, 4, 8, 16, then 32 minutes.
+    await _run(
         db,
         """UPDATE crawl_queue
            SET attempts=attempts+1,
