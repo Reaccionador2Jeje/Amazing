@@ -57,3 +57,11 @@ CREATE TABLE IF NOT EXISTS search_terms (
  last_searched TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS search_terms_popular_idx ON search_terms(search_count DESC,last_searched DESC);
+
+
+CREATE TABLE IF NOT EXISTS search_metrics (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ total_searches INTEGER NOT NULL DEFAULT 0,
+ last_searched TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+INSERT OR IGNORE INTO search_metrics(id,total_searches) VALUES(1,0);
