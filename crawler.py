@@ -134,6 +134,7 @@ async def crawl_batch(db, seed_urls, max_pages=20):
     )
     robots_cache = {}
     indexed = skipped = retried = discovered = 0
+    sitemap_requests = 0
 
     async with httpx.AsyncClient(
         headers={"User-Agent": BOT, "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.1"},
@@ -155,7 +156,10 @@ async def crawl_batch(db, seed_urls, max_pages=20):
                     robots_cache[origin] = await _robots(client, origin)
                     parser, sitemaps = robots_cache[origin]
                     for sitemap in sitemaps[:2]:
+                        if sitemap_requests >= 5:
+                            break
                         discovered += await _discover_sitemap(client, db, sitemap, int(item["depth"]) + 1)
+                        sitemap_requests += 1
                 parser, _ = robots_cache[origin]
                 if parser is None or not parser.can_fetch(BOT, url):
                     await _run(db, "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error='blocked_by_robots' WHERE url=?", item["url"])
