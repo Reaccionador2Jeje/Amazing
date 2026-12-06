@@ -8,7 +8,7 @@
   "d1_databases": [{"binding":"DB","database_name":"amazing-search-db","database_id":"dcbc1cdc-f3c2-4324-83c3-07f3538e6675"}],
   "vars": {
     "ACCOUNTS_ISSUER":"https://atdev-accounts.cristopheriguaran-7.workers.dev",
-    "OIDC_CLIENT_ID":"",
+    "OIDC_CLIENT_ID":"amazing",
     "OIDC_REDIRECT_URI":"https://amazing.cristopheriguaran-7.workers.dev/",
     "SEED_URLS":"https://www.iana.org",
     "MAX_PAGES":"12"
