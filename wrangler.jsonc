@@ -27,7 +27,7 @@
   },
   "triggers": {
     "crons": [
-      "17 * * * *"
+      "*/15 * * * *"
     ]
   },
   "observability": {
