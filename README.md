@@ -1,37 +1,49 @@
 # Amazing — by AtDev
 
-Independent web search engine. Amazing maintains its own PostgreSQL full-text index; it does not send queries to Google, Bing, Yahoo, or another search provider.
+Amazing is AtDev's independent web search engine. It builds and searches its own index instead of forwarding user queries to Google, Bing, Yahoo, or another search provider.
 
-## Components
+## Cloudflare architecture
 
-- `app/main.py`: FastAPI search API and static web client.
-- `crawler.py`: polite HTML crawler. It checks robots.txt, identifies itself as AmazingBot, follows HTTP(S) links, and applies a configurable delay and page limit.
-- `schema.sql`: PostgreSQL full-text search index.
-- `web/`: responsive search interface.
+- **Runtime:** Python Workers + FastAPI (ASGI).
+- **Database:** dedicated Cloudflare D1 database, with SQLite FTS5 ranking.
+- **Frontend:** Workers Static Assets served by the same Worker.
+- **Crawler:** scheduled Worker Cron Trigger; it respects robots.txt and only follows links on configured seed hosts.
+- **Identity:** AtDev Accounts OIDC using Authorization Code + PKCE in the browser.
 
-## Run locally
+The dedicated D1 database is `amazing-search-db`. Its schema is in `schema.sql`.
 
-1. Create a PostgreSQL database and set `DATABASE_URL`.
-2. Install dependencies: `pip install -r requirements.txt`.
-3. Start the API: `uvicorn app.main:app --host 0.0.0.0 --port 8080`.
-4. In another process, seed the index: `SEED_URLS="https://example.org,https://www.iana.org" MAX_PAGES=100 python crawler.py`.
-5. Open `http://localhost:8080`.
+## Develop and deploy
 
-The crawler defaults to a small page limit and delay. Increase limits only after reviewing hosting capacity, robots.txt, and the target sites' terms. Search results are limited to pages actually indexed by Amazing.
+Requires Python 3.13+, Node.js, and uv.
 
-## Configuration
+```bash
+uv sync --group dev
+uv run pywrangler dev
+uv run pywrangler deploy
+```
 
-- `DATABASE_URL` — PostgreSQL connection string (required).
-- `SEED_URLS` — comma-separated starting URLs.
-- `MAX_PAGES` — crawl limit (default 100).
-- `CRAWL_DELAY` — seconds between requests (default 2).
-- `ACCOUNTS_ISSUER` — AtDev Accounts OIDC issuer.
-- `ALLOWED_ORIGINS` — comma-separated browser origins.
+Cloudflare configuration is in `wrangler.jsonc`. The production Worker URL is expected to be:
+
+`https://amazing.cristopheriguaran-7.workers.dev`
+
+The Worker uses D1 binding `DB` and static-assets binding `ASSETS`. The hourly crawl trigger is configured in the Worker manifest.
+
+## Crawler settings
+
+- `SEED_URLS`: comma-separated seed URLs. The crawler stays on those seed hostnames.
+- `MAX_PAGES`: maximum pages per scheduled batch (12 by default; hard-capped at 20).
+- The crawler checks robots.txt, uses the AmazingBot user agent, and limits HTML response size and crawl depth.
 
 ## AtDev Accounts
 
-The API has a userinfo validation helper for bearer access tokens. The browser now implements Authorization Code + PKCE (S256). Configure `OIDC_CLIENT_ID` and `OIDC_REDIRECT_URI` in the service environment. Register that exact redirect URI on a **public** AtDev Accounts OAuth client with scopes `openid profile email`, and add the deployed Amazing origin to AtDev Accounts `ALLOWED_ORIGINS` so the browser can reach the token endpoint. No client secret belongs in browser code. The API validates bearer tokens through `/oauth/userinfo`.
+Set `OIDC_CLIENT_ID` to the public OAuth client registered in AtDev Accounts and retain the exact callback URI in `OIDC_REDIRECT_URI`. Register the callback URL:
 
-## Current milestone
+`https://amazing.cristopheriguaran-7.workers.dev/`
 
-Search UI, API, PostgreSQL schema, health check, and a robots-aware seed crawler are implemented. Production deployment, a durable scheduled crawl queue, deduplication/canonical policy, abuse controls, ranking improvements, and OAuth client registration, production deployment, a durable scheduled crawl queue, canonical/deduplication policy, abuse controls, and ranking improvements remain to be completed.
+Allow that exact origin in AtDev Accounts CORS. Scopes requested are `openid profile email`. Do not put a client secret in browser code.
+
+Until OAuth client registration is completed, search itself remains available, but sign-in will display a configuration message.
+
+## Current limitations
+
+Amazing now has a Cloudflare Worker entrypoint, a dedicated D1 database, an FTS5 index schema, static asset routing, and an hourly crawler handler. The Worker still needs its first deployment and the public OAuth client registration. Search results will remain empty until the scheduled crawler indexes pages. Ranking, abuse controls, richer language handling, and a larger crawl pipeline remain future work.
