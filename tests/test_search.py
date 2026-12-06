@@ -66,3 +66,27 @@ def test_link_graph_schema_tracks_inbound_authority():
     inbound = db.execute("SELECT count(*) FROM search_links WHERE target_url=?",
                          ("https://example.org/",)).fetchone()[0]
     assert inbound == 1
+
+
+def test_anchor_patterns_are_safe_and_normalized():
+    from app.search import build_anchor_patterns
+    assert build_anchor_patterns(["debian", "buscar%_"]) == ["%debian%", "%buscar\\%\\_%"]
+
+def test_rank_signals_prioritize_relevant_anchors_and_fresh_pages():
+    db = sqlite3.connect(":memory:")
+    schema = Path(__file__).resolve().parents[1] / "schema.sql"
+    db.executescript(schema.read_text(encoding="utf-8"))
+    db.execute("INSERT INTO search_pages(url,canonical_url,title,content,fetched_at) VALUES(?,?,?,?,?)",
+               ("https://a.example/", "https://a.example/", "Docs", "debian install", "2026-12-05 00:00:00"))
+    db.execute("INSERT INTO search_pages(url,canonical_url,title,content,fetched_at) VALUES(?,?,?,?,?)",
+               ("https://b.example/", "https://b.example/", "Docs", "debian install", "2025-01-01 00:00:00"))
+    db.execute("INSERT INTO search_links(source_url,target_url,anchor_text) VALUES(?,?,?)",
+               ("https://source.example/", "https://b.example/", "debian install guide"))
+    ranked = db.execute("""SELECT p.url,
+        (SELECT COUNT(DISTINCT l.source_url) FROM search_links l
+          WHERE l.target_url=p.url AND lower(l.anchor_text) LIKE ?) AS anchor_relevance,
+        CAST(julianday('now')-julianday(p.fetched_at) AS INTEGER) AS freshness_days
+        FROM search_pages p ORDER BY anchor_relevance DESC,freshness_days ASC""",
+        ("%debian%",)).fetchall()
+    assert ranked[0][0] == "https://b.example/"
+    assert ranked[0][1] == 1
