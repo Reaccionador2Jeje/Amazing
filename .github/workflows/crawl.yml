@@ -1,0 +1,27 @@
+name: Amazing Web Crawl
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 * * * *"
+concurrency:
+  group: amazing-crawl
+  cancel-in-progress: false
+jobs:
+  crawl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Crawl a bounded batch of public pages
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SEED_URLS: ${{ vars.SEED_URLS || 'https://www.iana.org' }}
+          MAX_PAGES: "100"
+          CRAWL_DELAY: "2"
+        run: |
+          test -n "$DATABASE_URL" || { echo "Missing repository secret DATABASE_URL"; exit 1; }
+          python crawler.py
