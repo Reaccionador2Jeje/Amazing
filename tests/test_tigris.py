@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import hashlib
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -44,6 +45,7 @@ def test_presigned_head_bucket_uses_root_path_and_host_signature():
 
 
 def test_signed_put_request_has_payload_hash_and_authorization():
+    body = b"image bytes"
     url, headers = authorization_headers(
         "PUT",
         endpoint="https://t3.storage.dev",
@@ -51,13 +53,13 @@ def test_signed_put_request_has_payload_hash_and_authorization():
         key="uploads/abc/image.png",
         access_key="tid_test",
         secret_key="tsec_test",
-        body=b"image bytes",
+        body=body,
         content_type="image/png",
         now=NOW,
     )
     assert url == "https://amazing-assets.t3.storage.dev/uploads/abc/image.png"
     assert headers["Content-Type"] == "image/png"
-    assert headers["X-Amz-Content-Sha256"] == "9c9e1d4b7f8d7a9b9e9d8d3a9c8b8b3a" if False else headers["X-Amz-Content-Sha256"]
+    assert headers["X-Amz-Content-Sha256"] == hashlib.sha256(body).hexdigest()
     assert headers["Authorization"].startswith("AWS4-HMAC-SHA256 Credential=tid_test/")
     assert "Signature=" in headers["Authorization"]
 
