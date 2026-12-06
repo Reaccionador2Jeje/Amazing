@@ -21,6 +21,8 @@ def test_rejects_local_and_private_targets():
     assert _safe_url("http://router.local/") is None
     assert _safe_url("http://127.0.0.1/") is None
     assert _safe_url("http://192.168.1.1/") is None
+    assert _safe_url("https://example.org/releases/system.iso") is None
+    assert _safe_url("https://example.org/assets/logo.png") is None
 
 
 def test_rejects_unusual_ports_and_invalid_urls():
