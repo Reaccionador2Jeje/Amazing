@@ -111,14 +111,15 @@ async def search(request: Request, q: str = Query(min_length=1, max_length=200),
         (SELECT COUNT(*) FROM search_links l WHERE l.target_url=p.url) AS authority_links,
         (SELECT COUNT(DISTINCT l.source_url) FROM search_links l
           WHERE l.target_url=p.url AND (""" + anchor_condition + """)) AS anchor_relevance,
+        CASE WHEN p.canonical_url IS NULL OR p.canonical_url=p.url THEN 0 ELSE 1 END AS canonical_preferred,
         (SELECT COUNT(*) FROM search_pages newer
           WHERE newer.canonical_url=p.canonical_url AND newer.url<>p.url) AS duplicate_variants,
         CAST(julianday('now')-julianday(p.fetched_at) AS INTEGER) AS freshness_days
         FROM search_pages_fts JOIN search_pages p ON p.id=search_pages_fts.rowid
         WHERE search_pages_fts MATCH ?"""
     rank_order = """ ORDER BY CASE WHEN instr(lower(p.title),lower(?))>0 THEN 0 ELSE 1 END,
-        anchor_relevance DESC, authority_links DESC, duplicate_variants ASC,
-        relevance_score ASC, freshness_days ASC
+        anchor_relevance DESC, authority_links DESC, canonical_preferred ASC,
+        duplicate_variants ASC, relevance_score ASC, freshness_days ASC
         LIMIT ? OFFSET ?"""
     local = await rows(request, rank_select + rank_order,
         *anchor_patterns, strict_query, phrase, 10, (page - 1) * 10)
