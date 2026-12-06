@@ -1,13 +1,13 @@
 # Amazing — by AtDev
 
-Amazing is AtDev's independent web search engine. It builds and searches its own
-index instead of forwarding user queries to Google, Bing, Yahoo, or another
-search provider.
+Amazing is AtDev's independent web search engine. It combines its own D1 index
+with SearXNG metasearch results, then feeds discovered URLs into Amazing's crawler.
 
 ## Architecture
 
 - **Runtime:** Python Workers + FastAPI (ASGI).
-- **Search database:** Cloudflare D1 with SQLite FTS5.
+- **Search provider:** SearXNG JSON API (no API key); local D1 results are merged with live metasearch results.
+- **Search database:** Cloudflare D1 with SQLite FTS5; discovered external URLs enter the local crawl queue.
 - **Frontend:** Workers Static Assets served by the same Worker.
 - **Crawler:** scheduled Worker Cron Trigger; it respects robots.txt, discovers
   pages and sitemaps, and extracts image metadata from HTML pages.
@@ -79,7 +79,8 @@ but sign-in will display a configuration message.
 
 ## API
 
-- Web results: `/api/search?q=...`
+- Web results: `/api/search?q=...` (SearXNG + local D1 index)
+- SearXNG instance: `SEARXNG_URL` in `wrangler.jsonc` (public base URL; no secret required)
 - Image results: `/api/images?q=...`
 - Aggregate popular terms (minimum five searches): `/api/trending`
 - Index counters: `/api/stats`
