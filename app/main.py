@@ -5,6 +5,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from app.d1 import first, rows, run
+from app.search import build_fts_query, normalize_terms, merge_results
 
 DEFAULT_ISSUER = "https://atdev-accounts.cristopheriguaran-7.workers.dev"
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -88,27 +89,45 @@ async def searxng_search(request: Request, q: str, page: int = 1):
 
 @app.get("/api/search")
 async def search(request: Request, q: str = Query(min_length=1, max_length=200), page: int = Query(1, ge=1, le=100)):
-    terms = re.findall(r"[\w-]+", q, flags=re.UNICODE)[:12]
+    terms = normalize_terms(q)
     if not terms:
-        return {"query": q, "page": page, "results": [], "provider": "searxng"}
+        return {"query": q, "page": page, "results": [], "indexed_pages": 0,
+                "provider": "amazing", "external_results": 0}
     await run(request, """INSERT INTO search_metrics(id,total_searches,last_searched) VALUES(1,1,CURRENT_TIMESTAMP)
         ON CONFLICT(id) DO UPDATE SET total_searches=total_searches+1,last_searched=CURRENT_TIMESTAMP""")
-    ignored = {"the", "and", "for", "with", "from", "that", "this", "what", "como", "para", "con", "una", "uno", "los", "las", "del", "por", "que", "www", "http", "https"}
-    for term in set(token.lower() for token in terms if len(token) > 1 and token.lower() not in ignored):
+    for term in set(terms):
         await run(request, """INSERT INTO search_terms(term,search_count,last_searched)
             VALUES(?,1,CURRENT_TIMESTAMP)
             ON CONFLICT(term) DO UPDATE SET search_count=search_count+1,last_searched=CURRENT_TIMESTAMP""", term[:64])
-    fts_query = " OR ".join('"' + term.replace('"', '""') + '"*' for term in terms)
-    local = await rows(request, """SELECT p.url,p.title,p.description,bm25(search_pages_fts) AS score
+
+    strict_query = build_fts_query(terms, operator="AND")
+    loose_query = build_fts_query(terms, operator="OR")
+    phrase = q.strip()[:200]
+    local = await rows(request, """SELECT p.url,p.title,p.description,p.language,
+        snippet(search_pages_fts,1,'','', ' … ',22) AS snippet,
+        bm25(search_pages_fts,10.0,5.0,1.0) AS relevance_score
         FROM search_pages_fts JOIN search_pages p ON p.id=search_pages_fts.rowid
-        WHERE search_pages_fts MATCH ? ORDER BY score ASC,p.fetched_at DESC LIMIT ? OFFSET ?""",
-        fts_query, 10, (page - 1) * 10)
+        WHERE search_pages_fts MATCH ?
+        ORDER BY CASE WHEN instr(lower(p.title),lower(?))>0 THEN 0 ELSE 1 END,
+                 relevance_score ASC,p.fetched_at DESC
+        LIMIT ? OFFSET ?""", strict_query, phrase, 10, (page - 1) * 10)
+    match_mode = "all_terms"
+    if not local and len(terms) > 1:
+        local = await rows(request, """SELECT p.url,p.title,p.description,p.language,
+            snippet(search_pages_fts,1,'','', ' … ',22) AS snippet,
+            bm25(search_pages_fts,10.0,5.0,1.0) AS relevance_score
+            FROM search_pages_fts JOIN search_pages p ON p.id=search_pages_fts.rowid
+            WHERE search_pages_fts MATCH ?
+            ORDER BY CASE WHEN instr(lower(p.title),lower(?))>0 THEN 0 ELSE 1 END,
+                     relevance_score ASC,p.fetched_at DESC
+            LIMIT ? OFFSET ?""", loose_query, phrase, 10, (page - 1) * 10)
+        match_mode = "any_term"
     external = await searxng_search(request, q, page)
-    seen = {item["url"] for item in local}
-    combined = local + [item for item in external if item["url"] not in seen]
+    combined = merge_results(local, external)
     count = await first(request, "SELECT count(*) AS indexed_pages FROM search_pages")
-    return {"query": q, "page": page, "results": combined[:10], "indexed_pages": count["indexed_pages"],
-            "provider": "searxng", "external_results": len(external)}
+    return {"query": q, "page": page, "results": combined[:10],
+            "indexed_pages": count["indexed_pages"], "provider": "amazing",
+            "match_mode": match_mode, "external_results": len(external)}
 
 
 @app.get("/api/images")
