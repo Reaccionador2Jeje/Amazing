@@ -45,7 +45,7 @@ def _safe_url(value):
         if parsed.port not in (None, 80, 443):
             return None
         path = parsed.path.lower()
-        blocked_extensions = (".iso", ".zip", ".gz", ".tar", ".xz", ".7z", ".rar", ".exe", ".msi", ".deb", ".rpm", ".dmg", ".apk", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".mp3", ".mp4", ".webm", ".mov", ".woff", ".woff2", ".ttf", ".otf", ".css", ".js", ".mjs", ".map")
+        blocked_extensions = (".iso", ".zip", ".gz", ".tar", ".xz", ".7z", ".rar", ".exe", ".msi", ".deb", ".rpm", ".dmg", ".apk", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".mp3", ".mp4", ".webm", ".mov", ".woff", ".woff2", ".ttf", ".otf", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".css", ".js", ".mjs", ".map")
         if path.endswith(blocked_extensions):
             return None
         host = parsed.hostname.rstrip(".").lower()
@@ -186,11 +186,40 @@ async def crawl_batch(db, seed_urls, max_pages=20):
                 response = await client.get(url)
                 response.raise_for_status()
                 final_url = _safe_url(str(response.url))
-                if not final_url or "text/html" not in response.headers.get("content-type", "").lower():
-                    await _run(db, "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error='not_html_or_unsafe_redirect' WHERE url=?", item["url"])
+                content_type = response.headers.get("content-type", "").lower()
+                if not final_url:
+                    await _run(db, "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error='unsafe_redirect' WHERE url=?", item["url"])
                     skipped += 1
                     continue
                 if len(response.content) > MAX_RESPONSE_BYTES:
+                    await _run(db, "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error='response_too_large' WHERE url=?", item["url"])
+                    skipped += 1
+                    continue
+                if "xml" in content_type or urlparse(final_url).path.lower().endswith(".xml"):
+                    try:
+                        root = ET.fromstring(response.content)
+                        root_type = root.tag.rsplit("}", 1)[-1].lower()
+                        if root_type in {"urlset", "sitemapindex"}:
+                            for node in root.iter():
+                                if node.tag.rsplit("}", 1)[-1].lower() == "loc" and node.text:
+                                    await _queue(db, node.text, int(item["depth"]) + 1, final_url)
+                                    discovered += 1
+                                    if discovered >= MAX_SITEMAP_URLS:
+                                        break
+                            await _run(db, "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error=NULL WHERE url=?", item["url"])
+                            indexed += 1
+                        else:
+                            await _run(db, "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error='unsupported_xml' WHERE url=?", item["url"])
+                            skipped += 1
+                    except Exception as exc:
+                        await _retry(db, item["url"], exc)
+                        retried += 1
+                    await asyncio.sleep(0.25)
+                    continue
+                if "text/html" not in content_type:
+                    await _run(db, "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error='not_html' WHERE url=?", item["url"])
+                    skipped += 1
+                    continue
                     await _run(db, "UPDATE crawl_queue SET processed_at=CURRENT_TIMESTAMP,last_error='response_too_large' WHERE url=?", item["url"])
                     skipped += 1
                     continue
