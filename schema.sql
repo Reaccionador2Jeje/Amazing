@@ -22,3 +22,38 @@ CREATE TABLE IF NOT EXISTS crawl_queue (
  attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT, last_error TEXT, discovered_from TEXT
 );
 CREATE INDEX IF NOT EXISTS crawl_queue_pending_idx ON crawl_queue(processed_at,next_attempt_at,queued_at);
+
+
+-- Image metadata is indexed in D1; original image files remain at their publishers.
+CREATE TABLE IF NOT EXISTS search_images (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ image_url TEXT NOT NULL,
+ page_url TEXT NOT NULL,
+ title TEXT NOT NULL DEFAULT '',
+ alt_text TEXT NOT NULL DEFAULT '',
+ page_title TEXT NOT NULL DEFAULT '',
+ width INTEGER,
+ height INTEGER,
+ fetched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE(image_url,page_url)
+);
+CREATE INDEX IF NOT EXISTS search_images_page_idx ON search_images(page_url);
+CREATE VIRTUAL TABLE IF NOT EXISTS search_images_fts USING fts5(title,alt_text,page_title,content='search_images',content_rowid='id');
+CREATE TRIGGER IF NOT EXISTS search_images_ai AFTER INSERT ON search_images BEGIN
+ INSERT INTO search_images_fts(rowid,title,alt_text,page_title) VALUES(new.id,new.title,new.alt_text,new.page_title);
+END;
+CREATE TRIGGER IF NOT EXISTS search_images_ad AFTER DELETE ON search_images BEGIN
+ INSERT INTO search_images_fts(search_images_fts,rowid,title,alt_text,page_title) VALUES('delete',old.id,old.title,old.alt_text,old.page_title);
+END;
+CREATE TRIGGER IF NOT EXISTS search_images_au AFTER UPDATE ON search_images BEGIN
+ INSERT INTO search_images_fts(search_images_fts,rowid,title,alt_text,page_title) VALUES('delete',old.id,old.title,old.alt_text,old.page_title);
+ INSERT INTO search_images_fts(rowid,title,alt_text,page_title) VALUES(new.id,new.title,new.alt_text,new.page_title);
+END;
+
+-- Aggregate search terms only; no account IDs, IP addresses, or full query strings.
+CREATE TABLE IF NOT EXISTS search_terms (
+ term TEXT PRIMARY KEY,
+ search_count INTEGER NOT NULL DEFAULT 0,
+ last_searched TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS search_terms_popular_idx ON search_terms(search_count DESC,last_searched DESC);
