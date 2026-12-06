@@ -65,3 +65,15 @@ CREATE TABLE IF NOT EXISTS search_metrics (
  last_searched TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 INSERT OR IGNORE INTO search_metrics(id,total_searches) VALUES(1,0);
+
+
+-- Internal link graph used by Amazing Rank for page authority.
+CREATE TABLE IF NOT EXISTS search_links (
+ source_url TEXT NOT NULL,
+ target_url TEXT NOT NULL,
+ anchor_text TEXT NOT NULL DEFAULT '',
+ discovered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY(source_url,target_url)
+);
+CREATE INDEX IF NOT EXISTS search_links_target_idx ON search_links(target_url);
+CREATE INDEX IF NOT EXISTS search_links_source_idx ON search_links(source_url);
