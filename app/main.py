@@ -105,21 +105,29 @@ async def search(request: Request, q: str = Query(min_length=1, max_length=200),
     phrase = q.strip()[:200]
     local = await rows(request, """SELECT p.url,p.title,p.description,p.language,
         snippet(search_pages_fts,2,'','', ' … ',22) AS snippet,
-        bm25(search_pages_fts,10.0,5.0,1.0) AS relevance_score
+        bm25(search_pages_fts,10.0,5.0,1.0) AS relevance_score,
+        (SELECT COUNT(*) FROM search_links l WHERE l.target_url=p.url) AS authority_links,
+        (SELECT COUNT(*) FROM search_pages newer
+          WHERE newer.canonical_url=p.canonical_url AND newer.url<>p.url) AS duplicate_variants
         FROM search_pages_fts JOIN search_pages p ON p.id=search_pages_fts.rowid
         WHERE search_pages_fts MATCH ?
         ORDER BY CASE WHEN instr(lower(p.title),lower(?))>0 THEN 0 ELSE 1 END,
+                 authority_links DESC, duplicate_variants ASC,
                  relevance_score ASC,p.fetched_at DESC
         LIMIT ? OFFSET ?""", strict_query, phrase, 10, (page - 1) * 10)
     match_mode = "all_terms"
     if not local and len(terms) > 1:
-        local = await rows(request, """SELECT p.url,p.title,p.description,p.language,
+    local = await rows(request, """SELECT p.url,p.title,p.description,p.language,
             snippet(search_pages_fts,2,'','', ' … ',22) AS snippet,
-            bm25(search_pages_fts,10.0,5.0,1.0) AS relevance_score
+            bm25(search_pages_fts,10.0,5.0,1.0) AS relevance_score,
+            (SELECT COUNT(*) FROM search_links l WHERE l.target_url=p.url) AS authority_links,
+            (SELECT COUNT(*) FROM search_pages newer
+              WHERE newer.canonical_url=p.canonical_url AND newer.url<>p.url) AS duplicate_variants
             FROM search_pages_fts JOIN search_pages p ON p.id=search_pages_fts.rowid
             WHERE search_pages_fts MATCH ?
             ORDER BY CASE WHEN instr(lower(p.title),lower(?))>0 THEN 0 ELSE 1 END,
-                     relevance_score ASC,p.fetched_at DESC
+                         authority_links DESC, duplicate_variants ASC,
+                         relevance_score ASC,p.fetched_at DESC
             LIMIT ? OFFSET ?""", loose_query, phrase, 10, (page - 1) * 10)
         match_mode = "any_term"
     external = await searxng_search(request, q, page)
