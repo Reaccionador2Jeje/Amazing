@@ -28,11 +28,11 @@ Cloudflare configuration is in `wrangler.jsonc`. The production Worker URL is ex
 
 `https://amazing.cristopheriguaran-7.workers.dev`
 
-The Worker uses D1 binding `DB` and static-assets binding `ASSETS`. The hourly crawl trigger is configured in the Worker manifest.
+The Worker uses D1 binding `DB` and static-assets binding `ASSETS`. The crawler runs every five minutes through the Worker Cron Trigger.
 
 ## Crawler settings
 
-- `SEED_URLS`: comma-separated seed URLs. The crawler stays on those seed hostnames.
+- `SEED_URLS`: comma-separated starting URLs. The crawler discovers eligible public pages across hosts through links and sitemaps, subject to robots.txt and URL safety checks.
 - `MAX_PAGES`: maximum pages per scheduled batch (12 by default; hard-capped at 20).
 - The crawler checks robots.txt, uses the AmazingBot user agent, and limits HTML response size and crawl depth.
 
