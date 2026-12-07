@@ -34,3 +34,8 @@ def test_image_urls_allow_image_extensions_but_reject_private_hosts():
     assert _safe_url("https://cdn.example.org/photo.jpg", allow_images=True) == "https://cdn.example.org/photo.jpg"
     assert _safe_url("http://127.0.0.1/private.jpg", allow_images=True) is None
     assert _safe_url("https://cdn.example.org/archive.zip", allow_images=True) is None
+
+
+def test_crawler_batch_limits_keep_fairness_and_use_full_batch():
+    from crawler import MAX_PAGES_PER_HOST_PER_BATCH
+    assert MAX_PAGES_PER_HOST_PER_BATCH == 5
