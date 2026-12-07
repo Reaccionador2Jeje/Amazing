@@ -77,3 +77,10 @@ CREATE TABLE IF NOT EXISTS search_links (
 );
 CREATE INDEX IF NOT EXISTS search_links_target_idx ON search_links(target_url);
 CREATE INDEX IF NOT EXISTS search_links_source_idx ON search_links(source_url);
+
+
+-- Records successful outgoing-link scans, including pages with no links.
+CREATE TABLE IF NOT EXISTS search_link_scans (
+ source_url TEXT PRIMARY KEY,
+ scanned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
