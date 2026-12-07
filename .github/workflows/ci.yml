@@ -44,7 +44,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: 36ba7fa76174619f470aa7b384e8e6e7
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "::error::Missing CLOUDFLARE_API_TOKEN repository secret. CI passed but deployment was not performed."
-            exit 1
+            echo "::warning::CLOUDFLARE_API_TOKEN is not configured; checks passed, deployment skipped."
+          else
+            uv run pywrangler deploy
           fi
-          uv run pywrangler deploy
