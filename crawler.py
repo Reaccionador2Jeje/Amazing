@@ -132,6 +132,18 @@ async def _retry(db, url, error):
 async def crawl_batch(db, seed_urls, max_pages=20):
     for seed in seed_urls:
         await _queue(db, seed, 0)
+    # Track successful link-graph scans, including pages with zero outgoing links.
+    # This backfills pages indexed by older Worker versions without endless rescans.
+    await _run(db, """CREATE TABLE IF NOT EXISTS search_link_scans (
+        source_url TEXT PRIMARY KEY,
+        scanned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""")
+    await _run(db, """UPDATE crawl_queue
+        SET processed_at=NULL,next_attempt_at=NULL,last_error=NULL
+        WHERE processed_at IS NOT NULL AND attempts<5
+          AND EXISTS (SELECT 1 FROM search_pages p WHERE p.url=crawl_queue.url)
+          AND NOT EXISTS (SELECT 1 FROM search_link_scans s WHERE s.source_url=crawl_queue.url)
+    """)
     # Refresh successfully crawled pages every 30 days.
     await _run(db, """UPDATE crawl_queue SET processed_at=NULL,next_attempt_at=NULL,last_error=NULL
         WHERE processed_at < datetime('now','-30 days') AND attempts<5""")
@@ -303,6 +315,11 @@ async def crawl_batch(db, seed_urls, max_pages=20):
                                     final_url, target, anchor_text)
                             await _queue(db, target, int(item["depth"]) + 1, final_url)
                             discovered += 1
+                await _run(db,
+                    """INSERT INTO search_link_scans(source_url) VALUES(?)
+                       ON CONFLICT(source_url) DO UPDATE SET scanned_at=CURRENT_TIMESTAMP""",
+                    item["url"],
+                )
             except Exception as exc:
                 await _retry(db, item["url"], exc)
                 retried += 1
