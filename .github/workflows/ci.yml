@@ -22,5 +22,29 @@ jobs:
       - run: uv run python -c "from app.main import app; print(app.title)"
       - run: uv run python -c "import json; json.load(open('wrangler.jsonc')); print('Worker manifest OK')"
       - run: uv run python -c "import sqlite3; c=sqlite3.connect(':memory:'); c.executescript(open('schema.sql').read()); print('D1 schema syntax OK')"
-      - name: Build Cloudflare Worker without deploying
+      - name: Build Cloudflare Worker
         run: uv run pywrangler deploy --dry-run
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: astral-sh/setup-uv@v5
+      - name: Install Wrangler and Python Worker tooling
+        run: |
+          npm install --global wrangler@latest
+          uv sync --group dev
+      - name: Deploy Amazing Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 36ba7fa76174619f470aa7b384e8e6e7
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Missing CLOUDFLARE_API_TOKEN repository secret. CI passed but deployment was not performed."
+            exit 1
+          fi
+          uv run pywrangler deploy
